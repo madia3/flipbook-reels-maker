@@ -1405,8 +1405,9 @@
     }
 
     function buildFlipTimeline(totalSteps, speed) {
-      // Steady fast spin for 1 full loop, then crisp 3-card wind-down stop
-      const decelMultipliers = [1.35, 1.85, 2.5];
+      // Steady fast spin for 1 full loop, then smooth 4-card spring wind-down stop
+      const decelMultipliers = [1.35, 1.95, 2.9, 4.4];
+      const decelFloors = [0, 220, 360, 560];
       const decelCount = Math.min(decelMultipliers.length, totalSteps);
       const decelStart = totalSteps - decelCount;
       const steps = [];
@@ -1414,11 +1415,17 @@
 
       for (let i = 0; i < totalSteps; i++) {
         let mult = 1;
+        let floorMs = 0;
+        let holdRatio = 0.12;
         if (i >= decelStart) {
-          mult = decelMultipliers[i - decelStart + (decelMultipliers.length - decelCount)];
+          const dIdx = i - decelStart + (decelMultipliers.length - decelCount);
+          mult = decelMultipliers[dIdx];
+          floorMs = decelFloors[dIdx];
+          holdRatio = 0.14 + dIdx * 0.03;
         }
-        const flipDur = Math.min(680, Math.round(speed * mult));
-        const holdDur = Math.min(110, Math.round(flipDur * 0.12));
+        const flipDur = Math.min(1080, Math.max(floorMs, Math.round(speed * mult)));
+        const isLast = i === totalSteps - 1;
+        const holdDur = isLast ? 0 : Math.min(200, Math.round(flipDur * holdRatio));
         steps.push({
           start: tCursor,
           flipEnd: tCursor + flipDur,
@@ -1561,7 +1568,7 @@
     }
 
     const estDurationSpan = document.getElementById("estDurationSpan");
-    const EXPORT_END_HOLD_MS = 500;
+    const EXPORT_END_HOLD_MS = 700;
 
     function updateDurationEstimate() {
       const n = state.slides.length;
