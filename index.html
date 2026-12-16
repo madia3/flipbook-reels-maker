@@ -380,7 +380,7 @@
 
   <script>
     const canvas = document.getElementById("stage");
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     const flipAudio = document.getElementById("flipAudio");
     const playBtn = document.getElementById("playBtn");
     const exportBtn = document.getElementById("exportBtn");
@@ -446,15 +446,44 @@
 
     const audioPool = [new Audio("flip.mp3"), new Audio("flip.mp3"), new Audio("flip.mp3")];
     let audioIdx = 0;
+    let audioCtx = null;
+    let flipBuffer = null;
+    let flipAudioLoading = false;
+
+    function initWebAudio() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      if (!flipBuffer && !flipAudioLoading) {
+        flipAudioLoading = true;
+        fetch("flip.mp3")
+          .then((r) => r.arrayBuffer())
+          .then((buf) => audioCtx.decodeAudioData(buf))
+          .then((decoded) => { flipBuffer = decoded; })
+          .catch(() => {})
+          .finally(() => { flipAudioLoading = false; });
+      }
+    }
 
     function playClick() {
       try {
+        initWebAudio();
+        if (audioCtx && flipBuffer) {
+          const src = audioCtx.createBufferSource();
+          src.buffer = flipBuffer;
+          src.connect(audioCtx.destination);
+          src.start(0);
+          return;
+        }
         const a = audioPool[audioIdx];
         audioIdx = (audioIdx + 1) % audioPool.length;
         a.currentTime = 0;
         a.play().catch(() => {});
       } catch (e) {}
     }
+
+    window.addEventListener("pointerdown", initWebAudio, { once: true, passive: true });
 
     // Offscreen cache for static background + casing (avoids heavy shadowBlur every frame)
     const casingCache = document.createElement("canvas");
@@ -597,6 +626,24 @@
       casingDirty = false;
     }
 
+    function easeFlip(t) {
+      return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    }
+
+    function getScaledCase(C, dw, dh) {
+      if (!C.img || !C.img.complete || !C.img.naturalWidth) return null;
+      const rw = Math.round(dw), rh = Math.round(dh);
+      if (C.scaled && C.scaled.width === rw && C.scaled.height === rh) return C.scaled;
+      const c = document.createElement("canvas");
+      c.width = rw; c.height = rh;
+      const g = c.getContext("2d");
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(C.img, 0, 0, rw, rh);
+      C.scaled = c;
+      return c;
+    }
+
     function drawFrame() {
       const C = CASES[state.theme];
       const W = canvas.width, H = canvas.height;
@@ -624,7 +671,9 @@
       const dx = (W - dw) / 2;
       const dy = (H - dh) / 2 + 18;
 
-      const shakeY = state.flipProgress > 0 ? Math.sin(state.flipProgress * Math.PI * 2) * 3.75 : 0;
+      const pRaw = state.flipProgress;
+      const p = pRaw > 0 ? easeFlip(pRaw) : 0;
+      const shakeY = p > 0 ? Math.sin(p * Math.PI) * 2.5 : 0;
 
       const [wx, wy, ww, wh] = C.win;
       const sx = dx + wx * scale - 3;
@@ -638,7 +687,6 @@
         const nextIdx = state.nextIdx % state.slides.length;
         const curr = state.slides[currIdx].img;
         const next = state.slides[nextIdx].img;
-        const p = state.flipProgress;
 
         // Deterministic slight physical misalignment per card index
         const jitter = (idx) => ({
@@ -726,11 +774,11 @@
           drawCardHalf(curr, true, jCurr, 0);
           drawCardHalf(curr, false, jCurr, 0);
         } else {
-          drawCardHalf(next, true, jNext, 0);
-          drawCardHalf(curr, false, jCurr, 0);
+          drawCardHalf(next, true, jNext, (1 - p) * 0.22);
+          drawCardHalf(curr, false, jCurr, p * 0.22);
 
           if (p < 0.5) {
-            const sc = Math.cos(p * Math.PI);
+            const sc = Math.max(0.001, Math.cos(p * Math.PI));
             ctx.save();
             ctx.translate(cx0 + cw0 / 2 + jCurr.ox, cy0 + half + jCurr.oy);
             ctx.rotate(jCurr.rot);
@@ -738,11 +786,11 @@
             halfRoundPath(-cw0 / 2, -half, cw0, half, cr, true);
             ctx.clip();
             ctx.drawImage(curr, 0, 0, curr.width, curr.height / 2, -cw0 / 2, -half, cw0, half);
-            ctx.fillStyle = `rgba(0,0,0,${p * 0.65})`;
+            ctx.fillStyle = `rgba(0,0,0,${p * 0.6})`;
             ctx.fillRect(-cw0 / 2, -half, cw0, half);
             ctx.restore();
           } else {
-            const sc = Math.cos((1 - p) * Math.PI);
+            const sc = Math.max(0.001, Math.cos((1 - p) * Math.PI));
             ctx.save();
             ctx.translate(cx0 + cw0 / 2 + jNext.ox, cy0 + half + jNext.oy);
             ctx.rotate(jNext.rot);
@@ -750,7 +798,7 @@
             halfRoundPath(-cw0 / 2, 0, cw0, half, cr, false);
             ctx.clip();
             ctx.drawImage(next, 0, next.height / 2, next.width, next.height / 2, -cw0 / 2, 0, cw0, half);
-            ctx.fillStyle = `rgba(0,0,0,${(1 - p) * 0.55})`;
+            ctx.fillStyle = `rgba(0,0,0,${(1 - p) * 0.52})`;
             ctx.fillRect(-cw0 / 2, 0, cw0, half);
             ctx.restore();
           }
@@ -761,14 +809,15 @@
         ctx.restore();
       }
 
-      // 2) Draw realistic cutout case PNG directly over photos (outer cream background already transparent!)
-      if (C.img && C.img.complete) {
-        ctx.drawImage(C.img, dx, dy + shakeY, dw, dh);
+      // 2) Draw pre-scaled cutout case PNG directly over photos
+      const scaledCase = getScaledCase(C, dw, dh);
+      if (scaledCase) {
+        ctx.drawImage(scaledCase, Math.round(dx), Math.round(dy + shakeY));
       }
 
       // 3) Frame counter below toy
       const total = state.slides.length || 1;
-      const curNum = ((state.flipProgress > 0.5 ? state.nextIdx : state.idx) % total) + 1;
+      const curNum = ((p > 0.5 ? state.nextIdx : state.idx) % total) + 1;
       const counterText = `${String(curNum).padStart(2, "0")} / ${String(total).padStart(2, "0")}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -808,22 +857,57 @@
       if (state.isPlaying || state.slides.length < 2) return;
       state.isPlaying = true;
       playBtn.disabled = true;
-      const totalSteps = state.slides.length * loops;
-      let count = 0;
 
-      function next() {
-        if (count >= totalSteps) {
+      const totalSteps = state.slides.length * loops;
+      const startIdx = state.idx;
+      const flipDur = state.speed;
+      const holdDur = Math.round(Math.min(45, state.speed * 0.14));
+      const stepDur = flipDur + holdDur;
+      const totalDur = stepDur * totalSteps;
+      const seqStart = performance.now();
+      let lastStep = -1;
+
+      function tick(now) {
+        const elapsed = now - seqStart;
+        if (elapsed >= totalDur) {
+          state.idx = (startIdx + totalSteps) % state.slides.length;
+          state.nextIdx = state.idx;
+          state.flipProgress = 0;
           state.isPlaying = false;
           playBtn.disabled = false;
+          drawFrame();
+          updateStripHighlight();
           onComplete && onComplete();
           return;
         }
-        count++;
-        flipOnce(() => {
-          setTimeout(next, Math.max(40, state.speed * 0.25));
-        });
+
+        const stepIdx = Math.floor(elapsed / stepDur);
+        const stepLocal = elapsed - stepIdx * stepDur;
+        const baseIdx = (startIdx + stepIdx) % state.slides.length;
+        const targetIdx = (baseIdx + 1) % state.slides.length;
+
+        if (stepIdx !== lastStep) {
+          lastStep = stepIdx;
+          playClick();
+          state.idx = baseIdx;
+          updateStripHighlight();
+        }
+
+        if (stepLocal < flipDur) {
+          state.idx = baseIdx;
+          state.nextIdx = targetIdx;
+          state.flipProgress = stepLocal / flipDur;
+        } else {
+          state.idx = targetIdx;
+          state.nextIdx = targetIdx;
+          state.flipProgress = 0;
+        }
+
+        drawFrame();
+        requestAnimationFrame(tick);
       }
-      next();
+
+      requestAnimationFrame(tick);
     }
 
     function updateStripHighlight() {
@@ -922,7 +1006,7 @@
     function startBgVideoLoop() {
       function tick() {
         if (bgMode !== "video") return;
-        if (state.flipProgress === 0) drawFrame();
+        if (!state.isPlaying && state.flipProgress === 0) drawFrame();
         videoLoopId = requestAnimationFrame(tick);
       }
       videoLoopId = requestAnimationFrame(tick);
@@ -1039,7 +1123,7 @@
       downloadLink.classList.remove("show");
       statusMsg.textContent = "한 바퀴 돌리면서 영상을 만드는 중이에요...";
 
-      const stream = canvas.captureStream(30);
+      const stream = canvas.captureStream(60);
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 }) : new MediaRecorder(stream);
       const chunks = [];
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
