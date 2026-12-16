@@ -1211,10 +1211,20 @@
         ctx.restore();
       }
 
-      // 5) Stickers (position, scale, rotation, horizontal/vertical flip)
+      // 5) Stickers (position, scale, rotation, horizontal/vertical flip, animated GIF support)
+      const animNow = performance.now();
       for (const st of state.stickers) {
-        const iw = st.img.naturalWidth || st.img.width;
-        const ih = st.img.naturalHeight || st.img.height;
+        let drawSource = st.img;
+        if (st.gif && st.gif.frames.length > 1) {
+          const elapsed = (animNow - st.gif.startTime) % st.gif.totalDur;
+          let acc = 0;
+          for (const fr of st.gif.frames) {
+            acc += fr.delay;
+            if (elapsed < acc) { drawSource = fr.canvas; break; }
+          }
+        }
+        const iw = drawSource.naturalWidth || drawSource.width;
+        const ih = drawSource.naturalHeight || drawSource.height;
         if (!iw || !ih) continue;
         const aspect = iw / ih;
         const drawW = (aspect >= 1 ? st.baseSize : st.baseSize * aspect) * st.scale;
@@ -1223,7 +1233,7 @@
         ctx.translate(st.x, st.y);
         ctx.rotate(st.rotation);
         ctx.scale(st.flipX ? -1 : 1, st.flipY ? -1 : 1);
-        ctx.drawImage(st.img, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.drawImage(drawSource, -drawW / 2, -drawH / 2, drawW, drawH);
         ctx.restore();
 
         if (st.id === state.selectedStickerId && !state.isExporting) {
@@ -2128,13 +2138,255 @@
       stickerRotLabel.textContent = `${deg}°`;
     }
 
-    function addStickerToCanvas(img, name = "스티커") {
+    let stickerAnimLoopId = null;
+    const gifDecodeCache = new Map();
+
+    function ensureStickerAnimLoop() {
+      const hasAnim = state.stickers.some((s) => s.gif && s.gif.frames.length > 1);
+      if (!hasAnim) {
+        if (stickerAnimLoopId) { cancelAnimationFrame(stickerAnimLoopId); stickerAnimLoopId = null; }
+        return;
+      }
+      if (stickerAnimLoopId) return;
+      function tick() {
+        if (!state.stickers.some((s) => s.gif && s.gif.frames.length > 1)) {
+          stickerAnimLoopId = null;
+          return;
+        }
+        if (!state.isPlaying && state.flipProgress === 0 && bgMode !== "video" && bgMode !== "camera") {
+          drawFrame();
+        }
+        stickerAnimLoopId = requestAnimationFrame(tick);
+      }
+      stickerAnimLoopId = requestAnimationFrame(tick);
+    }
+
+    function decodeGifPureJS(buffer) {
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 14) return null;
+      const sig = String.fromCharCode(bytes[0], bytes[1], bytes[2]);
+      if (sig !== "GIF") return null;
+      let pos = 6;
+      const u16 = () => { const v = bytes[pos] | (bytes[pos + 1] << 8); pos += 2; return v; };
+      const sw = u16(), sh = u16();
+      const packed = bytes[pos++];
+      pos += 2; // bgColorIndex, pixelAspect
+      let gct = null;
+      if (packed & 0x80) {
+        const gctLen = 3 * (1 << ((packed & 7) + 1));
+        gct = bytes.subarray(pos, pos + gctLen);
+        pos += gctLen;
+      }
+
+      const work = document.createElement("canvas");
+      work.width = sw; work.height = sh;
+      const wg = work.getContext("2d");
+      let prevSnapshot = null;
+
+      let gce = { delay: 100, disposal: 0, transIdx: -1 };
+      const frames = [];
+
+      const readSubBlocks = () => {
+        const chunks = [];
+        let total = 0;
+        while (pos < bytes.length) {
+          const len = bytes[pos++];
+          if (len === 0) break;
+          chunks.push(bytes.subarray(pos, pos + len));
+          total += len;
+          pos += len;
+        }
+        const out = new Uint8Array(total);
+        let o = 0;
+        for (const c of chunks) { out.set(c, o); o += c.length; }
+        return out;
+      };
+
+      const lzwDecode = (minCodeSize, data, pixelCount) => {
+        const clearCode = 1 << minCodeSize;
+        const eoiCode = clearCode + 1;
+        let codeSize = minCodeSize + 1;
+        let nextCode = eoiCode + 1;
+        const prefix = new Int32Array(4096);
+        const suffix = new Uint8Array(4096);
+        const stack = new Uint8Array(4096);
+        for (let i = 0; i < clearCode; i++) suffix[i] = i;
+
+        const out = new Uint8Array(pixelCount);
+        let outPos = 0, bitPos = 0, prevCode = -1, firstChar = 0;
+        const readCode = () => {
+          let code = 0;
+          for (let i = 0; i < codeSize; i++) {
+            const byteIdx = bitPos >> 3;
+            if (byteIdx >= data.length) return eoiCode;
+            if (data[byteIdx] & (1 << (bitPos & 7))) code |= (1 << i);
+            bitPos++;
+          }
+          return code;
+        };
+
+        while (outPos < pixelCount) {
+          const code = readCode();
+          if (code === clearCode) {
+            codeSize = minCodeSize + 1;
+            nextCode = eoiCode + 1;
+            prevCode = -1;
+            continue;
+          }
+          if (code === eoiCode) break;
+          let cur = code, sp = 0;
+          if (cur >= nextCode) {
+            if (prevCode === -1) break;
+            stack[sp++] = firstChar;
+            cur = prevCode;
+          }
+          while (cur >= clearCode) {
+            stack[sp++] = suffix[cur];
+            cur = prefix[cur];
+            if (sp >= 4096) break;
+          }
+          firstChar = suffix[cur];
+          stack[sp++] = firstChar;
+          while (sp > 0 && outPos < pixelCount) out[outPos++] = stack[--sp];
+          if (prevCode !== -1 && nextCode < 4096) {
+            prefix[nextCode] = prevCode;
+            suffix[nextCode] = firstChar;
+            nextCode++;
+            if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++;
+          }
+          prevCode = code;
+        }
+        return out;
+      };
+
+      while (pos < bytes.length) {
+        const b = bytes[pos++];
+        if (b === 0x3B) break;
+        if (b === 0x21) {
+          const label = bytes[pos++];
+          if (label === 0xF9) {
+            pos++; // block size (4)
+            const flags = bytes[pos++];
+            const delayCs = u16();
+            const transIdx = bytes[pos++];
+            pos++; // terminator (0)
+            gce = {
+              delay: Math.max(20, (delayCs || 10) * 10),
+              disposal: (flags >> 2) & 7,
+              transIdx: (flags & 1) ? transIdx : -1
+            };
+          } else {
+            readSubBlocks();
+          }
+        } else if (b === 0x2C) {
+          const left = u16(), top = u16(), fw = u16(), fh = u16();
+          const ip = bytes[pos++];
+          const interlaced = !!(ip & 0x40);
+          let ct = gct;
+          if (ip & 0x80) {
+            const lctLen = 3 * (1 << ((ip & 7) + 1));
+            ct = bytes.subarray(pos, pos + lctLen);
+            pos += lctLen;
+          }
+          const minCodeSize = bytes[pos++];
+          const lzwData = readSubBlocks();
+          if (!ct || fw === 0 || fh === 0) continue;
+
+          if (gce.disposal === 3) prevSnapshot = wg.getImageData(0, 0, sw, sh);
+
+          const indices = lzwDecode(minCodeSize, lzwData, fw * fh);
+          const patch = document.createElement("canvas");
+          patch.width = fw; patch.height = fh;
+          const pg = patch.getContext("2d");
+          const imgData = pg.createImageData(fw, fh);
+          const d = imgData.data;
+
+          const rowMap = (y) => {
+            if (!interlaced) return y;
+            const passes = [[0, 8], [4, 8], [2, 4], [1, 2]];
+            let acc = 0;
+            for (const [start, step] of passes) {
+              const cnt = Math.ceil((fh - start) / step);
+              if (y < acc + cnt) return start + (y - acc) * step;
+              acc += cnt;
+            }
+            return y;
+          };
+
+          for (let y = 0; y < fh; y++) {
+            const dy = rowMap(y);
+            for (let x = 0; x < fw; x++) {
+              const ci = indices[y * fw + x];
+              if (ci === gce.transIdx) continue;
+              const o = (dy * fw + x) * 4;
+              const co = ci * 3;
+              d[o] = ct[co]; d[o + 1] = ct[co + 1]; d[o + 2] = ct[co + 2]; d[o + 3] = 255;
+            }
+          }
+          pg.putImageData(imgData, 0, 0);
+          wg.drawImage(patch, left, top);
+
+          const snap = document.createElement("canvas");
+          snap.width = sw; snap.height = sh;
+          snap.getContext("2d").drawImage(work, 0, 0);
+          frames.push({ canvas: snap, delay: gce.delay });
+
+          if (gce.disposal === 2) {
+            wg.clearRect(left, top, fw, fh);
+          } else if (gce.disposal === 3 && prevSnapshot) {
+            wg.putImageData(prevSnapshot, 0, 0);
+          }
+          gce = { delay: 100, disposal: 0, transIdx: -1 };
+        }
+      }
+
+      if (frames.length <= 1) return null;
+      const totalDur = frames.reduce((s, f) => s + f.delay, 0);
+      return { frames, totalDur };
+    }
+
+    async function decodeGifFrames(arrayBuffer) {
+      try {
+        if (typeof ImageDecoder !== "undefined") {
+          const supported = await ImageDecoder.isTypeSupported("image/gif").catch(() => false);
+          if (supported) {
+            const decoder = new ImageDecoder({ data: arrayBuffer.slice(0), type: "image/gif" });
+            await decoder.tracks.ready;
+            const count = decoder.tracks.selectedTrack ? decoder.tracks.selectedTrack.frameCount : 1;
+            if (count <= 1) { decoder.close(); return null; }
+            const frames = [];
+            let totalDur = 0;
+            for (let i = 0; i < count; i++) {
+              const { image } = await decoder.decode({ frameIndex: i });
+              const c = document.createElement("canvas");
+              c.width = image.displayWidth;
+              c.height = image.displayHeight;
+              c.getContext("2d").drawImage(image, 0, 0);
+              const delay = Math.max(20, Math.round((image.duration || 100000) / 1000));
+              image.close();
+              frames.push({ canvas: c, delay });
+              totalDur += delay;
+            }
+            decoder.close();
+            return { frames, totalDur };
+          }
+        }
+      } catch (e) {}
+      try {
+        return decodeGifPureJS(arrayBuffer);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function addStickerToCanvas(img, name = "스티커", gifData = null) {
       const id = stickerNextId++;
       const jitterX = ((state.stickers.length % 3) - 1) * 70;
       const jitterY = ((Math.floor(state.stickers.length / 3) % 3) - 1) * 70;
       const st = {
         id,
         img,
+        gif: gifData ? { frames: gifData.frames, totalDur: gifData.totalDur, startTime: performance.now() } : null,
         name,
         x: canvas.width / 2 + jitterX,
         y: canvas.height / 2 - 260 + jitterY,
@@ -2147,11 +2399,12 @@
       state.stickers.push(st);
       state.selectedStickerId = id;
       syncStickerEditorUI();
+      ensureStickerAnimLoop();
       drawFrame();
-      statusMsg.textContent = `'${name}' 스티커가 추가됐어요! 드래그로 이동하고 두 손가락으로 크기·회전을 조절해 보세요.`;
+      statusMsg.textContent = `'${name}' 스티커가 추가됐어요! 모서리 버튼으로 크기·회전·반전·삭제를 바로 조절할 수 있어요.`;
     }
 
-    function addTrayButton(name, src, preloadedImg = null) {
+    function addTrayButton(name, src, preloadedImg = null, preloadedGif = null) {
       const key = src.split("/").pop();
       if (trayStickerSrcs.has(key) && !preloadedImg) return;
       trayStickerSrcs.add(key);
@@ -2163,14 +2416,26 @@
       thumb.src = src;
       thumb.alt = name;
       btn.appendChild(thumb);
-      btn.onclick = () => {
+      btn.onclick = async () => {
         if (preloadedImg) {
-          addStickerToCanvas(preloadedImg, name);
+          addStickerToCanvas(preloadedImg, name, preloadedGif);
           return;
+        }
+        let gifData = null;
+        if (/\.gif(\?|$)/i.test(src)) {
+          if (gifDecodeCache.has(src)) {
+            gifData = gifDecodeCache.get(src);
+          } else {
+            try {
+              const buf = await (await fetch(src)).arrayBuffer();
+              gifData = await decodeGifFrames(buf);
+              gifDecodeCache.set(src, gifData);
+            } catch (e) {}
+          }
         }
         const im = new Image();
         im.crossOrigin = "anonymous";
-        im.onload = () => addStickerToCanvas(im, name);
+        im.onload = () => addStickerToCanvas(im, name, gifData);
         im.src = src;
       };
       stickerTray.appendChild(btn);
@@ -2215,6 +2480,12 @@
       if (!files.length) return;
       for (const f of files) {
         const url = URL.createObjectURL(f);
+        let gifData = null;
+        if (f.type === "image/gif" || /\.gif$/i.test(f.name)) {
+          try {
+            gifData = await decodeGifFrames(await f.arrayBuffer());
+          } catch (err) {}
+        }
         const im = await new Promise((res) => {
           const img = new Image();
           img.onload = () => res(img);
@@ -2223,8 +2494,8 @@
         });
         if (!im) { URL.revokeObjectURL(url); continue; }
         const label = f.name.replace(/\.[^.]+$/, "") || "내 스티커";
-        addTrayButton(label, url, im);
-        addStickerToCanvas(im, label);
+        addTrayButton(label, url, im, gifData);
+        addStickerToCanvas(im, label, gifData);
       }
       stickerInput.value = "";
     });
