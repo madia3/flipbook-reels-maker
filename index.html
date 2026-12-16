@@ -534,6 +534,11 @@
           <span class="speed-val" id="speedLabel">0.26초 · 다다닥</span>
         </div>
         <input type="range" id="speedRange" min="80" max="800" step="20" value="260" />
+        <div class="seg" id="speedSeg" style="margin-top:4px;">
+          <button data-speed="120" style="padding:7px 4px;font-size:12px;">초고속 0.12초</button>
+          <button data-speed="260" class="active" style="padding:7px 4px;font-size:12px;">다다닥 0.26초</button>
+          <button data-speed="520" style="padding:7px 4px;font-size:12px;">여유 0.52초</button>
+        </div>
       </div>
 
       <div class="stage-actions">
@@ -547,6 +552,38 @@
     </div>
 
     <div class="panel">
+      <div class="box">
+        <div class="box-title"><span>틀(케이스) 스타일 & 표시</span></div>
+        <div class="seg" id="themeSeg">
+          <button data-theme="blue" class="active">파란색</button>
+          <button data-theme="red">빨간색</button>
+          <button data-theme="gray">회색</button>
+        </div>
+        <div class="speed-bar">
+          <div class="speed-bar-head">
+            <span>태엽기계 크기</span>
+            <span class="speed-val" id="caseScaleLabel">100%</span>
+          </div>
+          <input type="range" id="caseScaleRange" min="45" max="135" step="1" value="100" />
+        </div>
+        <div class="speed-bar">
+          <div class="speed-bar-head">
+            <span>태엽기계 회전</span>
+            <span class="speed-val" id="caseRotLabel">0°</span>
+          </div>
+          <input type="range" id="caseRotRange" min="-180" max="180" step="1" value="0" />
+        </div>
+        <div class="sticker-actions">
+          <button class="btn-secondary" id="caseFlipXBtn">↔ 좌우 반전</button>
+          <button class="btn-secondary" id="caseFlipYBtn">↕ 상하 반전</button>
+          <button class="btn-secondary" id="caseResetRotBtn">↺ 각도 0°</button>
+        </div>
+        <label class="toggle-row">
+          <span>하단 페이지 표시 (01 / 05)</span>
+          <input type="checkbox" id="showCounterToggle" checked />
+        </label>
+      </div>
+
       <div class="box">
         <div class="box-title">
           <span>사진 목록 (<span id="countSpan">0</span>장<span id="estDurationSpan"></span>)</span>
@@ -566,6 +603,21 @@
             ➕ 사진 추가
             <input type="file" id="addFileInput" accept="image/*" multiple hidden />
           </label>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-title">
+          <span>상단 타이틀 문구</span>
+          <button class="btn-secondary" id="resetTitlePosBtn" style="padding:5px 9px;font-size:11px;">제목 초기화</button>
+        </div>
+        <input type="text" id="titleInput" value="HONG KONG · 2026" maxlength="26" placeholder="예: HONG KONG · 2026" />
+        <div class="speed-bar">
+          <div class="speed-bar-head">
+            <span>제목 크기</span>
+            <span class="speed-val" id="titleScaleLabel">100%</span>
+          </div>
+          <input type="range" id="titleScaleRange" min="50" max="240" step="2" value="100" />
         </div>
       </div>
 
@@ -618,62 +670,6 @@
             <button class="btn-secondary" id="stickerFlipYBtn">↕ 상하 반전</button>
             <button class="btn-secondary" id="stickerResetRotBtn">↺ 각도 0°</button>
           </div>
-        </div>
-      </div>
-
-      <div class="box">
-        <div class="box-title"><span>틀(케이스) 스타일 & 표시</span></div>
-        <div class="seg" id="themeSeg">
-          <button data-theme="blue" class="active">파란색</button>
-          <button data-theme="red">빨간색</button>
-          <button data-theme="gray">회색</button>
-        </div>
-        <div class="speed-bar">
-          <div class="speed-bar-head">
-            <span>태엽기계 크기</span>
-            <span class="speed-val" id="caseScaleLabel">100%</span>
-          </div>
-          <input type="range" id="caseScaleRange" min="45" max="135" step="1" value="100" />
-        </div>
-        <div class="speed-bar">
-          <div class="speed-bar-head">
-            <span>태엽기계 회전</span>
-            <span class="speed-val" id="caseRotLabel">0°</span>
-          </div>
-          <input type="range" id="caseRotRange" min="-180" max="180" step="1" value="0" />
-        </div>
-        <div class="sticker-actions">
-          <button class="btn-secondary" id="caseFlipXBtn">↔ 좌우 반전</button>
-          <button class="btn-secondary" id="caseFlipYBtn">↕ 상하 반전</button>
-          <button class="btn-secondary" id="caseResetRotBtn">↺ 각도 0°</button>
-        </div>
-        <label class="toggle-row">
-          <span>하단 페이지 표시 (01 / 05)</span>
-          <input type="checkbox" id="showCounterToggle" checked />
-        </label>
-      </div>
-
-      <div class="box">
-        <div class="box-title"><span>넘김 속도 프리셋</span></div>
-        <div class="seg" id="speedSeg">
-          <button data-speed="120">초고속 (0.12초)</button>
-          <button data-speed="260" class="active">다다닥 (0.26초)</button>
-          <button data-speed="520">여유 (0.52초)</button>
-        </div>
-      </div>
-
-      <div class="box">
-        <div class="box-title">
-          <span>상단 타이틀 문구</span>
-          <button class="btn-secondary" id="resetTitlePosBtn" style="padding:5px 9px;font-size:11px;">제목 초기화</button>
-        </div>
-        <input type="text" id="titleInput" value="HONG KONG · 2026" maxlength="26" placeholder="예: HONG KONG · 2026" />
-        <div class="speed-bar">
-          <div class="speed-bar-head">
-            <span>제목 크기</span>
-            <span class="speed-val" id="titleScaleLabel">100%</span>
-          </div>
-          <input type="range" id="titleScaleRange" min="50" max="240" step="2" value="100" />
         </div>
       </div>
     </div>
