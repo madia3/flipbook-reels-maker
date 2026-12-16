@@ -706,6 +706,7 @@
       titleScale: Number(localStorage.getItem("flip_title_scale")) || 1,
       stickers: [],
       selectedStickerId: null,
+      isSample: true,
       leverAngle: 0
     };
 
@@ -716,8 +717,31 @@
     let audioCtx = null;
     let flipBuffer = null;
     let flipAudioLoading = false;
+    let iosAudioUnlocked = false;
+    const silentUnlockAudio = new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");
+    silentUnlockAudio.setAttribute("playsinline", "");
+
+    function enablePlaybackAudioSession() {
+      // iOS Safari 16.4+: switch audio session to "playback" so sound plays even on hardware silent/mute switch when volume > 0
+      try {
+        if ("audioSession" in navigator && navigator.audioSession) {
+          navigator.audioSession.type = "playback";
+        }
+      } catch (e) {}
+      // Universal iOS fallback: play tiny silent HTMLAudio on user gesture to activate media playback session
+      if (!iosAudioUnlocked) {
+        iosAudioUnlocked = true;
+        try {
+          silentUnlockAudio.play().then(() => {
+            silentUnlockAudio.pause();
+            silentUnlockAudio.currentTime = 0;
+          }).catch(() => { iosAudioUnlocked = false; });
+        } catch (e) { iosAudioUnlocked = false; }
+      }
+    }
 
     function initWebAudio() {
+      enablePlaybackAudioSession();
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       if (!audioCtx) audioCtx = new AC();
@@ -750,7 +774,8 @@
       } catch (e) {}
     }
 
-    window.addEventListener("pointerdown", initWebAudio, { once: true, passive: true });
+    window.addEventListener("pointerdown", initWebAudio, { passive: true });
+    window.addEventListener("touchstart", initWebAudio, { passive: true });
 
     // Offscreen cache for static background + casing (avoids heavy shadowBlur every frame)
     const casingCache = document.createElement("canvas");
@@ -1667,9 +1692,10 @@
     }
 
     async function loadImageFiles(files) {
-      statusMsg.textContent = "사진을 불러오는 중...";
-      const loaded = [];
-      for (const f of files) {
+      statusMsg.textContent = "선택한 순서대로 사진을 불러오는 중...";
+      const loaded = new Array(files.length);
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
         let sourceImg = null;
         if (typeof createImageBitmap === "function") {
           try {
@@ -1691,7 +1717,7 @@
         const cached = resizeToCardCanvas(sourceImg, 540, 720);
         if (sourceImg.close) sourceImg.close();
         if (objUrl) URL.revokeObjectURL(objUrl);
-        loaded.push({ img: cached, thumbUrl: thumb, label: f.name });
+        loaded[i] = { img: cached, thumbUrl: thumb, label: f.name };
       }
       return loaded;
     }
@@ -1701,13 +1727,14 @@
       if (!files.length) return;
       const loaded = await loadImageFiles(files);
       state.slides = loaded;
+      state.isSample = false;
       state.idx = 0;
       state.nextIdx = 0;
       state.flipProgress = 0;
       renderStrip();
       drawFrame();
       setProgressUI(0, "대기 중 · 0%");
-      statusMsg.textContent = `${loaded.length}장의 사진이 적용됐어요! 태엽 돌리기를 눌러 보세요.`;
+      statusMsg.textContent = `선택하신 순서대로 ${loaded.length}장의 사진이 적용됐어요!`;
       fileInput.value = "";
     });
 
@@ -1715,10 +1742,17 @@
       const files = Array.from(e.target.files || []);
       if (!files.length) return;
       const loaded = await loadImageFiles(files);
-      state.slides = state.slides.concat(loaded);
+      if (state.isSample) {
+        state.slides = loaded;
+        state.isSample = false;
+        state.idx = 0;
+        state.nextIdx = 0;
+      } else {
+        state.slides = state.slides.concat(loaded);
+      }
       renderStrip();
       drawFrame();
-      statusMsg.textContent = `${loaded.length}장을 추가해 총 ${state.slides.length}장이 됐어요!`;
+      statusMsg.textContent = `선택 순서대로 ${loaded.length}장을 추가해 총 ${state.slides.length}장이 됐어요!`;
       addFileInput.value = "";
     });
 
@@ -1739,6 +1773,7 @@
 
     document.getElementById("resetSampleBtn").onclick = () => {
       loadSampleSlides();
+      state.isSample = true;
       statusMsg.textContent = "홍콩 샘플 카드로 되돌렸어요.";
     };
 
