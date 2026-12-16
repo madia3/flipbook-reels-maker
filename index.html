@@ -404,6 +404,9 @@
     let bgImageCanvas = null;
     let bgVideoUrl = null;
     let videoLoopId = null;
+    const defaultBgImg = new Image();
+    defaultBgImg.onload = () => { casingDirty = true; drawFrame(); };
+    defaultBgImg.src = "bg_hk_night.jpg";
 
     const CASES = {
       blue: {
@@ -562,20 +565,33 @@
         vig.addColorStop(1, "rgba(0,0,0,0.42)");
         g.fillStyle = vig;
         g.fillRect(0, 0, W, H);
+      } else if (defaultBgImg.complete && defaultBgImg.naturalWidth) {
+        drawImageCover(g, defaultBgImg, 0, 0, W, H);
+        const vig = g.createLinearGradient(0, 0, 0, H);
+        vig.addColorStop(0, "rgba(0,0,0,0.30)");
+        vig.addColorStop(0.28, "rgba(0,0,0,0.05)");
+        vig.addColorStop(0.72, "rgba(0,0,0,0.05)");
+        vig.addColorStop(1, "rgba(0,0,0,0.34)");
+        g.fillStyle = vig;
+        g.fillRect(0, 0, W, H);
       } else {
         const bg = g.createLinearGradient(0, 0, 0, H);
-        bg.addColorStop(0, C.bgTop);
-        bg.addColorStop(1, C.bgBot);
+        bg.addColorStop(0, "#0b1120");
+        bg.addColorStop(1, "#141824");
         g.fillStyle = bg;
         g.fillRect(0, 0, W, H);
       }
 
       // Custom top title above the souvenir
-      g.fillStyle = bgMode === "image" ? "#ffffff" : C.labelColor;
+      g.save();
+      g.shadowColor = "rgba(0,0,0,0.55)";
+      g.shadowBlur = 12;
+      g.fillStyle = "#ffffff";
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.font = "800 34px 'Barlow Condensed', Pretendard, sans-serif";
       g.fillText((state.title || "HONG KONG · 2026").toUpperCase(), W / 2, 236);
+      g.restore();
 
       casingDirty = false;
     }
@@ -749,11 +765,15 @@
       // 3) Frame counter below toy
       const total = state.slides.length || 1;
       const curNum = ((state.flipProgress > 0.5 ? state.nextIdx : state.idx) % total) + 1;
-      ctx.fillStyle = bgMode === "default" ? C.labelColor : "#ffffff";
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.55)";
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = "700 24px 'Barlow Condensed', Pretendard, sans-serif";
       ctx.fillText(`${String(curNum).padStart(2, "0")} / ${String(total).padStart(2, "0")}`, W / 2, dy + dh + 76);
+      ctx.restore();
     }
 
     function flipOnce(onDone) {
@@ -945,7 +965,7 @@
       bgImageCanvas = null;
       casingDirty = true;
       drawFrame();
-      statusMsg.textContent = "기본 스튜디오 배경으로 되돌렸어요.";
+      statusMsg.textContent = "기본 홍콩 야경 배경으로 되돌렸어요.";
     };
 
     document.getElementById("canvasBox").onclick = () => {
