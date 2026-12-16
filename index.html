@@ -435,7 +435,8 @@
 
       <div class="stage-actions">
         <button class="btn-primary" id="playBtn">▶ 태엽 돌리기</button>
-        <button class="btn-dark" id="exportBtn">🎬 동영상 저장</button>
+        <button class="btn-secondary" id="stopBtn" disabled>⏹ 정지</button>
+        <button class="btn-dark" id="exportBtn" style="grid-column: 1 / -1;">🎬 동영상 저장</button>
       </div>
 
       <a class="download-ready" id="downloadLink" download="flipbook-reels.webm">⬇ 영상 파일 다시 저장하기</a>
@@ -1323,6 +1324,38 @@
       }
     }
 
+    const stopBtn = document.getElementById("stopBtn");
+    let playRafId = null;
+    let activeRecorder = null;
+    let exportStopTimer = null;
+
+    function stopPlayback() {
+      if (playRafId) {
+        cancelAnimationFrame(playRafId);
+        playRafId = null;
+      }
+      if (exportStopTimer) {
+        clearTimeout(exportStopTimer);
+        exportStopTimer = null;
+      }
+      if (state.flipProgress > 0.5) {
+        state.idx = state.nextIdx;
+      }
+      state.nextIdx = state.idx;
+      state.flipProgress = 0;
+      state.isPlaying = false;
+      playBtn.disabled = false;
+      stopBtn.disabled = true;
+      drawFrame();
+      updateStripHighlight();
+      if (activeRecorder && activeRecorder.state === "recording") {
+        activeRecorder.stop();
+        statusMsg.textContent = "녹화를 정지하고 영상을 저장하는 중이에요...";
+      } else {
+        statusMsg.textContent = "정지했어요.";
+      }
+    }
+
     function flipOnce(onDone) {
       if (state.slides.length < 2) { onDone && onDone(); return; }
       state.nextIdx = (state.idx + 1) % state.slides.length;
@@ -1336,8 +1369,9 @@
         state.leverAngle += 0.35;
         drawFrame();
         if (t < 1) {
-          requestAnimationFrame(step);
+          playRafId = requestAnimationFrame(step);
         } else {
+          playRafId = null;
           state.idx = state.nextIdx;
           state.flipProgress = 0;
           drawFrame();
@@ -1345,13 +1379,14 @@
           onDone && onDone();
         }
       }
-      requestAnimationFrame(step);
+      playRafId = requestAnimationFrame(step);
     }
 
     function playSequence(minLoops = 1, onComplete) {
       if (state.isPlaying || state.slides.length < 2) return;
       state.isPlaying = true;
       playBtn.disabled = true;
+      stopBtn.disabled = false;
 
       const n = state.slides.length;
       const baseLoops = n < 4 ? Math.max(2, minLoops) : minLoops;
@@ -1390,11 +1425,13 @@
       function tick(now) {
         const elapsed = now - seqStart;
         if (elapsed >= totalDur) {
+          playRafId = null;
           state.idx = (startIdx + totalSteps) % n;
           state.nextIdx = state.idx;
           state.flipProgress = 0;
           state.isPlaying = false;
           playBtn.disabled = false;
+          if (!state.isExporting) stopBtn.disabled = true;
           drawFrame();
           updateStripHighlight();
           onComplete && onComplete();
@@ -1426,10 +1463,10 @@
         }
 
         drawFrame();
-        requestAnimationFrame(tick);
+        playRafId = requestAnimationFrame(tick);
       }
 
-      requestAnimationFrame(tick);
+      playRafId = requestAnimationFrame(tick);
     }
 
     function updateStripHighlight() {
@@ -2602,6 +2639,7 @@
     };
 
     playBtn.onclick = () => playSequence(1);
+    stopBtn.onclick = () => stopPlayback();
 
     // Theme & speed controls
     document.querySelectorAll("#themeSeg button").forEach((b) => {
@@ -2667,9 +2705,12 @@
 
       const stream = canvas.captureStream(60);
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 }) : new MediaRecorder(stream);
+      activeRecorder = recorder;
       const chunks = [];
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
       recorder.onstop = () => {
+        activeRecorder = null;
+        if (exportStopTimer) { clearTimeout(exportStopTimer); exportStopTimer = null; }
         const blob = new Blob(chunks, { type: mimeType || "video/webm" });
         const url = URL.createObjectURL(blob);
         downloadLink.href = url;
@@ -2678,15 +2719,19 @@
         downloadLink.click();
         state.isExporting = false;
         exportBtn.disabled = false;
+        stopBtn.disabled = true;
         recPill.classList.remove("on");
         statusMsg.textContent = `완성됐어요! (${ext.toUpperCase()} 파일, ${(blob.size / 1024 / 1024).toFixed(2)} MB)`;
       };
 
+      stopBtn.disabled = false;
       recorder.start();
       state.idx = 0;
       drawFrame();
       playSequence(2, () => {
-        setTimeout(() => recorder.stop(), 650);
+        exportStopTimer = setTimeout(() => {
+          if (recorder.state === "recording") recorder.stop();
+        }, 650);
       });
     };
 
