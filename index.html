@@ -301,12 +301,12 @@
       <div style="width:100%">
         <header>
           <h1>플립북 릴스 메이커</h1>
-          <span class="badge">9:16 REELS</span>
+          <span class="badge">9:16 FHD</span>
         </header>
       </div>
 
       <div class="canvas-box" id="canvasBox" title="화면을 탭하면 한 장씩 넘어갑니다">
-        <canvas id="stage" width="720" height="1280"></canvas>
+        <canvas id="stage" width="1080" height="1920"></canvas>
         <div class="rec-pill" id="recPill"><span class="rec-dot"></span>녹화 중...</div>
       </div>
 
@@ -458,10 +458,10 @@
 
     // Offscreen cache for static background + casing (avoids heavy shadowBlur every frame)
     const casingCache = document.createElement("canvas");
-    casingCache.width = 720; casingCache.height = 1280;
+    casingCache.width = 1080; casingCache.height = 1920;
     let casingDirty = true;
 
-    function resizeToCardCanvas(img, tw = 360, th = 480) {
+    function resizeToCardCanvas(img, tw = 540, th = 720) {
       const c = document.createElement("canvas");
       c.width = tw; c.height = th;
       const g = c.getContext("2d");
@@ -471,8 +471,9 @@
 
     function makeSampleSlide(en, zh, color, sub) {
       const c = document.createElement("canvas");
-      c.width = 360; c.height = 480;
+      c.width = 540; c.height = 720;
       const g = c.getContext("2d");
+      g.scale(1.5, 1.5);
       g.fillStyle = color;
       g.fillRect(0, 0, 360, 480);
 
@@ -585,12 +586,12 @@
       // Custom top title above the souvenir
       g.save();
       g.shadowColor = "rgba(0,0,0,0.55)";
-      g.shadowBlur = 12;
+      g.shadowBlur = 18;
       g.fillStyle = "#ffffff";
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.font = "800 34px 'Barlow Condensed', Pretendard, sans-serif";
-      g.fillText((state.title || "HONG KONG · 2026").toUpperCase(), W / 2, 236);
+      g.font = "800 51px 'Barlow Condensed', Pretendard, sans-serif";
+      g.fillText((state.title || "HONG KONG · 2026").toUpperCase(), W / 2, 354);
       g.restore();
 
       casingDirty = false;
@@ -604,29 +605,32 @@
         drawImageCover(ctx, bgVideo, 0, 0, W, H);
         ctx.fillStyle = "rgba(0,0,0,0.22)";
         ctx.fillRect(0, 0, W, H);
-        ctx.fillStyle = "#ffffff";
+        const titleText = (state.title || "HONG KONG · 2026").toUpperCase();
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = "800 34px 'Barlow Condensed', Pretendard, sans-serif";
-        ctx.fillText((state.title || "HONG KONG · 2026").toUpperCase(), W / 2, 236);
+        ctx.font = "800 51px 'Barlow Condensed', Pretendard, sans-serif";
+        ctx.fillStyle = "rgba(0,0,0,0.5)";
+        ctx.fillText(titleText, W / 2 + 2, 356);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(titleText, W / 2, 354);
       } else {
         if (casingDirty) drawCasingCache();
         ctx.drawImage(casingCache, 0, 0);
       }
 
-      const scale = (W - 40) / C.w;
+      const scale = (W - 60) / C.w;
       const dw = C.w * scale;
       const dh = C.h * scale;
       const dx = (W - dw) / 2;
-      const dy = (1280 - dh) / 2 + 12;
+      const dy = (H - dh) / 2 + 18;
 
-      const shakeY = state.flipProgress > 0 ? Math.sin(state.flipProgress * Math.PI * 2) * 2.5 : 0;
+      const shakeY = state.flipProgress > 0 ? Math.sin(state.flipProgress * Math.PI * 2) * 3.75 : 0;
 
       const [wx, wy, ww, wh] = C.win;
-      const sx = dx + wx * scale - 2;
-      const sy = dy + wy * scale + shakeY - 2;
-      const sw = ww * scale + 4;
-      const sh = wh * scale + 4;
+      const sx = dx + wx * scale - 3;
+      const sy = dy + wy * scale + shakeY - 3;
+      const sw = ww * scale + 6;
+      const sh = wh * scale + 6;
 
       // 1) Draw flipping photo cards inside window area first
       if (state.slides.length > 0) {
@@ -638,8 +642,8 @@
 
         // Deterministic slight physical misalignment per card index
         const jitter = (idx) => ({
-          ox: Math.sin(idx * 7.3 + 1.1) * 4.5,
-          oy: Math.cos(idx * 5.7 + 0.4) * 3.5,
+          ox: Math.sin(idx * 7.3 + 1.1) * 6.75,
+          oy: Math.cos(idx * 5.7 + 0.4) * 5.25,
           rot: Math.sin(idx * 3.9) * 0.011
         });
         const jCurr = jitter(currIdx);
@@ -654,17 +658,17 @@
         ctx.fillRect(sx, sy, sw, sh);
 
         // Inset card bounds so inner gap + stacked cards edges are visible
-        const padX = 11, padTop = 9, padBot = 20;
+        const padX = 16, padTop = 14, padBot = 30;
         const cx0 = sx + padX, cy0 = sy + padTop;
         const cw0 = sw - padX * 2, ch0 = sh - padTop - padBot;
         const half = ch0 / 2;
 
         // Stacked cards peeking underneath (authentic multi-card thickness!)
         ctx.fillStyle = "#cfd2da";
-        roundRect(ctx, cx0 + 4, cy0 + ch0 + 3, cw0 - 6, 8, 3);
+        roundRect(ctx, cx0 + 6, cy0 + ch0 + 4, cw0 - 9, 12, 4);
         ctx.fill();
         ctx.fillStyle = "#9da2ae";
-        roundRect(ctx, cx0 + 9, cy0 + ch0 + 10, cw0 - 14, 7, 3);
+        roundRect(ctx, cx0 + 14, cy0 + ch0 + 15, cw0 - 21, 10, 4);
         ctx.fill();
 
         const halfRoundPath = (x, y, w, h, r, isTop) => {
@@ -685,7 +689,7 @@
           ctx.closePath();
         };
 
-        const cr = 12;
+        const cr = 18;
         const drawCardHalf = (img, isTop, j, shadeAlpha) => {
           ctx.save();
           ctx.translate(cx0 + cw0 / 2 + j.ox, cy0 + half + j.oy);
@@ -695,8 +699,8 @@
             ctx.clip();
             ctx.drawImage(img, 0, 0, img.width, img.height / 2, -cw0 / 2, -half, cw0, half);
             ctx.strokeStyle = "rgba(255,255,255,0.65)";
-            ctx.lineWidth = 2;
-            halfRoundPath(-cw0 / 2 + 1, -half + 1, cw0 - 2, half, cr - 1, true);
+            ctx.lineWidth = 3;
+            halfRoundPath(-cw0 / 2 + 1.5, -half + 1.5, cw0 - 3, half, cr - 1.5, true);
             ctx.stroke();
             if (shadeAlpha > 0) {
               ctx.fillStyle = `rgba(0,0,0,${shadeAlpha})`;
@@ -707,8 +711,8 @@
             ctx.clip();
             ctx.drawImage(img, 0, img.height / 2, img.width, img.height / 2, -cw0 / 2, 0, cw0, half);
             ctx.strokeStyle = "rgba(255,255,255,0.65)";
-            ctx.lineWidth = 2;
-            halfRoundPath(-cw0 / 2 + 1, 0, cw0 - 2, half - 1, cr - 1, false);
+            ctx.lineWidth = 3;
+            halfRoundPath(-cw0 / 2 + 1.5, 0, cw0 - 3, half - 1.5, cr - 1.5, false);
             ctx.stroke();
             if (shadeAlpha > 0) {
               ctx.fillStyle = `rgba(0,0,0,${shadeAlpha})`;
@@ -753,7 +757,7 @@
         }
 
         ctx.fillStyle = "rgba(0,0,0,0.75)";
-        ctx.fillRect(cx0 - 6, cy0 + half - 2, cw0 + 12, 4);
+        ctx.fillRect(cx0 - 9, cy0 + half - 3, cw0 + 18, 6);
         ctx.restore();
       }
 
@@ -765,15 +769,14 @@
       // 3) Frame counter below toy
       const total = state.slides.length || 1;
       const curNum = ((state.flipProgress > 0.5 ? state.nextIdx : state.idx) % total) + 1;
-      ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.55)";
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = "#ffffff";
+      const counterText = `${String(curNum).padStart(2, "0")} / ${String(total).padStart(2, "0")}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "700 24px 'Barlow Condensed', Pretendard, sans-serif";
-      ctx.fillText(`${String(curNum).padStart(2, "0")} / ${String(total).padStart(2, "0")}`, W / 2, dy + dh + 76);
-      ctx.restore();
+      ctx.font = "700 36px 'Barlow Condensed', Pretendard, sans-serif";
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.fillText(counterText, W / 2 + 2, dy + dh + 116);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(counterText, W / 2, dy + dh + 114);
     }
 
     function flipOnce(onDone) {
@@ -890,7 +893,7 @@
           });
         }
         const thumb = resizeToCardCanvas(sourceImg, 120, 160).toDataURL("image/jpeg", 0.8);
-        const cached = resizeToCardCanvas(sourceImg, 360, 480);
+        const cached = resizeToCardCanvas(sourceImg, 540, 720);
         if (sourceImg.close) sourceImg.close();
         if (objUrl) URL.revokeObjectURL(objUrl);
         loaded.push({ img: cached, thumbUrl: thumb, label: f.name });
@@ -948,7 +951,7 @@
           u = URL.createObjectURL(f);
           src = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.src = u; });
         }
-        bgImageCanvas = resizeToCardCanvas(src, 720, 1280);
+        bgImageCanvas = resizeToCardCanvas(src, 1080, 1920);
         if (src.close) src.close();
         if (u) URL.revokeObjectURL(u);
         bgMode = "image";
@@ -1037,7 +1040,7 @@
       statusMsg.textContent = "한 바퀴 돌리면서 영상을 만드는 중이에요...";
 
       const stream = canvas.captureStream(30);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3500000 }) : new MediaRecorder(stream);
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 }) : new MediaRecorder(stream);
       const chunks = [];
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
       recorder.onstop = () => {
