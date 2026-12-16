@@ -446,7 +446,7 @@
     <div class="panel">
       <div class="box">
         <div class="box-title">
-          <span>사진 목록 (<span id="countSpan">0</span>장)</span>
+          <span>사진 목록 (<span id="countSpan">0</span>장<span id="estDurationSpan"></span>)</span>
           <button class="btn-secondary" id="resetSampleBtn" style="padding:6px 10px;font-size:12px;">홍콩 샘플로</button>
         </div>
         <div class="photo-strip" id="photoStrip"></div>
@@ -1475,8 +1475,42 @@
       });
     }
 
+    const estDurationSpan = document.getElementById("estDurationSpan");
+
+    function calcSequenceMs(totalSteps, speed) {
+      const decelCount = Math.max(3, Math.min(totalSteps, Math.ceil(totalSteps * 0.45)));
+      const decelStart = totalSteps - decelCount;
+      let total = 0;
+      for (let i = 0; i < totalSteps; i++) {
+        let mult = 1;
+        if (i >= decelStart) {
+          const u = (i - decelStart + 1) / decelCount;
+          mult = 1 + 2.8 * u * u;
+        }
+        const flipDur = Math.min(920, Math.round(speed * mult));
+        const holdDur = Math.min(180, Math.round(flipDur * 0.15));
+        total += flipDur + holdDur;
+      }
+      return total;
+    }
+
+    function updateDurationEstimate() {
+      const n = state.slides.length;
+      if (n < 2) {
+        if (estDurationSpan) estDurationSpan.textContent = "";
+        exportBtn.textContent = "🎬 동영상 저장";
+        return;
+      }
+      const minSec = ((calcSequenceMs(n * 2, state.speed) + 650) / 1000).toFixed(1);
+      const maxSec = ((calcSequenceMs(n * 3 - 1, state.speed) + 650) / 1000).toFixed(1);
+      const label = minSec === maxSec ? `약 ${minSec}초` : `약 ${minSec}~${maxSec}초`;
+      if (estDurationSpan) estDurationSpan.textContent = ` · 예상 ${label}`;
+      exportBtn.textContent = `🎬 동영상 저장 (${label})`;
+    }
+
     function renderStrip() {
       countSpan.textContent = state.slides.length;
+      updateDurationEstimate();
       photoStrip.innerHTML = "";
       state.slides.forEach((s, i) => {
         const div = document.createElement("div");
@@ -2665,6 +2699,7 @@
       const tag = state.speed <= 160 ? "초고속 다다닥!" : state.speed <= 320 ? "다다닥" : state.speed <= 500 ? "보통" : "여유롭게";
       speedLabel.textContent = `${sec}초 · ${tag}`;
       document.querySelectorAll("#speedSeg button").forEach(x => x.classList.toggle("active", Number(x.dataset.speed) === state.speed));
+      updateDurationEstimate();
     }
 
     speedRange.addEventListener("input", () => updateSpeedUI(speedRange.value));
