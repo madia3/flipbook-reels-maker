@@ -1405,10 +1405,10 @@
     }
 
     function buildFlipTimeline(totalSteps, speed) {
-      // Steady fast spin for 1 full loop, then smooth 4-card spring wind-down stop
+      // Steady fast spin for the initial cards, then smooth wind-down on the final tail cards
       const decelMultipliers = [1.35, 1.95, 2.9, 4.4];
       const decelFloors = [0, 220, 360, 560];
-      const decelCount = Math.min(decelMultipliers.length, totalSteps);
+      const decelCount = totalSteps <= 1 ? totalSteps : Math.min(decelMultipliers.length, Math.max(1, Math.floor(totalSteps * 0.45)));
       const decelStart = totalSteps - decelCount;
       const steps = [];
       let tCursor = 0;
@@ -1500,10 +1500,10 @@
       stopBtn.disabled = false;
 
       const n = state.slides.length;
-      // Guaranteed > 1 full loop, then quick random stop within 2~4 extra cards
-      const extraSteps = 2 + Math.floor(Math.random() * 3); // 2, 3, or 4
-      const totalSteps = n + extraSteps;
-      const startIdx = state.idx;
+      const totalSteps = n - 1; // Flip cleanly from #1 to the last photo (#n)
+      state.idx = 0;
+      state.nextIdx = 0;
+      state.flipProgress = 0;
       const { steps, totalDur } = buildFlipTimeline(totalSteps, state.speed);
 
       const seqStart = performance.now();
@@ -1514,15 +1514,15 @@
         const elapsed = now - seqStart;
         if (elapsed >= totalDur) {
           playRafId = null;
-          state.idx = (startIdx + totalSteps) % n;
-          state.nextIdx = state.idx;
+          state.idx = n - 1;
+          state.nextIdx = n - 1;
           state.flipProgress = 0;
           state.isPlaying = false;
           playBtn.disabled = false;
           if (!state.isExporting) stopBtn.disabled = true;
           drawFrame();
           updateStripHighlight();
-          setProgressUI(100, `완료 · ${totalSteps} / ${totalSteps}장 (100%)`);
+          setProgressUI(100, `완료 · ${n} / ${n}장 (100%)`);
           onComplete && onComplete();
           return;
         }
@@ -1531,8 +1531,8 @@
           curStepPtr++;
         }
         const st = steps[curStepPtr];
-        const baseIdx = (startIdx + curStepPtr) % n;
-        const targetIdx = (baseIdx + 1) % n;
+        const baseIdx = curStepPtr;
+        const targetIdx = curStepPtr + 1;
 
         if (curStepPtr !== lastStep) {
           lastStep = curStepPtr;
@@ -1552,7 +1552,7 @@
         }
 
         const pct = (elapsed / totalDur) * 100;
-        setProgressUI(pct, `${curStepPtr + 1} / ${totalSteps}장 · ${Math.round(pct)}%`);
+        setProgressUI(pct, `${targetIdx + 1} / ${n}장 · ${Math.round(pct)}%`);
 
         drawFrame();
         playRafId = requestAnimationFrame(tick);
@@ -1577,13 +1577,10 @@
         exportBtn.textContent = "🎬 동영상 저장";
         return;
       }
-      const minMs = buildFlipTimeline(n + 2, state.speed).totalDur + EXPORT_END_HOLD_MS;
-      const maxMs = buildFlipTimeline(n + 4, state.speed).totalDur + EXPORT_END_HOLD_MS;
-      const minSec = (minMs / 1000).toFixed(1);
-      const maxSec = (maxMs / 1000).toFixed(1);
-      const label = minSec === maxSec ? `약 ${minSec}초` : `약 ${minSec}~${maxSec}초`;
-      if (estDurationSpan) estDurationSpan.textContent = ` · 예상 ${label}`;
-      exportBtn.textContent = `🎬 동영상 저장 (${label})`;
+      const exactMs = buildFlipTimeline(n - 1, state.speed).totalDur + EXPORT_END_HOLD_MS;
+      const exactSec = (exactMs / 1000).toFixed(1);
+      if (estDurationSpan) estDurationSpan.textContent = ` · 영상 ${exactSec}초`;
+      exportBtn.textContent = `🎬 동영상 저장 (${exactSec}초)`;
     }
 
     let dragThumbIdx = null;
