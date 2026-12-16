@@ -447,6 +447,104 @@
       color: var(--muted);
       text-align: center;
     }
+    .order-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 9999;
+      padding: 12px;
+    }
+    @media (min-width: 600px) {
+      .order-modal { align-items: center; }
+    }
+    .order-modal.open { display: flex; }
+    .order-sheet {
+      width: 100%;
+      max-width: 520px;
+      max-height: 86vh;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+    }
+    .order-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .order-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+    }
+    .order-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .order-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      overflow-y: auto;
+      padding: 2px;
+      max-height: 54vh;
+    }
+    .order-card {
+      position: relative;
+      aspect-ratio: 3 / 4;
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      border: 3px solid transparent;
+      background: var(--surface-2);
+      transition: transform 0.08s ease, border-color 0.12s ease;
+    }
+    .order-card:active { transform: scale(0.96); }
+    .order-card.picked { border-color: var(--accent); }
+    .order-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .order-badge {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 800;
+      border: 2px solid #ffffff;
+      background: rgba(0, 0, 0, 0.45);
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    }
+    .order-card.picked .order-badge {
+      background: var(--accent);
+      border-color: #ffffff;
+    }
+    .order-foot {
+      display: grid;
+      grid-template-columns: auto 1fr 1.3fr;
+      gap: 8px;
+    }
+    .order-foot button { padding: 11px 12px; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -503,9 +601,10 @@
       <div class="box">
         <div class="box-title">
           <span>사진 목록 (<span id="countSpan">0</span>장<span id="estDurationSpan"></span>)</span>
-          <div style="display:flex;gap:6px;">
-            <button class="btn-secondary" id="shuffleBtn" style="padding:6px 9px;font-size:12px;">🔀 랜덤 순서</button>
-            <button class="btn-secondary" id="resetSampleBtn" style="padding:6px 9px;font-size:12px;">홍콩 샘플로</button>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
+            <button class="btn-secondary" id="openOrderBtn" style="padding:5px 8px;font-size:11px;">🔢 번호 지정</button>
+            <button class="btn-secondary" id="shuffleBtn" style="padding:5px 8px;font-size:11px;">🔀 랜덤</button>
+            <button class="btn-secondary" id="resetSampleBtn" style="padding:5px 8px;font-size:11px;">샘플</button>
           </div>
         </div>
         <div class="photo-strip" id="photoStrip"></div>
@@ -615,6 +714,24 @@
           </div>
           <input type="range" id="titleScaleRange" min="50" max="240" step="2" value="100" />
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="order-modal" id="orderModal">
+    <div class="order-sheet">
+      <div class="order-head">
+        <div>
+          <h2>원하는 순서대로 톡톡 눌러주세요</h2>
+          <div class="order-sub" id="orderSub">사진을 누르면 1, 2, 3… 번호가 붙어요 (다시 누르면 취소)</div>
+        </div>
+        <button class="btn-secondary btn-mini" id="orderCloseBtn">닫기</button>
+      </div>
+      <div class="order-grid" id="orderGrid"></div>
+      <div class="order-foot">
+        <button class="btn-secondary" id="orderClearBtn">초기화</button>
+        <button class="btn-secondary" id="orderKeepBtn">현재 순서대로</button>
+        <button class="btn-primary" id="orderApplyBtn">적용하기</button>
       </div>
     </div>
   </div>
@@ -1722,11 +1839,92 @@
       return loaded;
     }
 
-    fileInput.addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      if (!files.length) return;
-      const loaded = await loadImageFiles(files);
-      state.slides = loaded;
+    const orderModal = document.getElementById("orderModal");
+    const orderGrid = document.getElementById("orderGrid");
+    const orderSub = document.getElementById("orderSub");
+    const orderCloseBtn = document.getElementById("orderCloseBtn");
+    const orderClearBtn = document.getElementById("orderClearBtn");
+    const orderKeepBtn = document.getElementById("orderKeepBtn");
+    const orderApplyBtn = document.getElementById("orderApplyBtn");
+    const openOrderBtn = document.getElementById("openOrderBtn");
+
+    let orderCandidates = [];
+    let orderPicked = []; // array of indices into orderCandidates
+    let orderApplyCallback = null;
+
+    function renderOrderGrid() {
+      orderGrid.innerHTML = "";
+      orderCandidates.forEach((s, i) => {
+        const pickPos = orderPicked.indexOf(i);
+        const card = document.createElement("div");
+        card.className = "order-card" + (pickPos >= 0 ? " picked" : "");
+        const img = document.createElement("img");
+        img.src = s.thumbUrl;
+        const badge = document.createElement("div");
+        badge.className = "order-badge";
+        badge.textContent = pickPos >= 0 ? String(pickPos + 1) : "";
+        card.append(img, badge);
+        card.onclick = () => {
+          const idx = orderPicked.indexOf(i);
+          if (idx >= 0) {
+            orderPicked.splice(idx, 1);
+          } else {
+            orderPicked.push(i);
+          }
+          renderOrderGrid();
+        };
+        orderGrid.appendChild(card);
+      });
+
+      const k = orderPicked.length;
+      const total = orderCandidates.length;
+      if (k === 0) {
+        orderSub.textContent = `총 ${total}장 · 원하는 순서대로 톡톡 누르면 1, 2, 3… 번호가 붙어요`;
+        orderApplyBtn.textContent = `전체 그대로 적용 (${total}장)`;
+        orderApplyBtn.disabled = false;
+      } else if (k === 1) {
+        orderSub.textContent = `1장 선택됨 · 최소 2장 이상 선택하거나 '현재 순서대로'를 눌러주세요`;
+        orderApplyBtn.textContent = `1장 더 선택해 주세요`;
+        orderApplyBtn.disabled = true;
+      } else {
+        orderSub.textContent = `${k} / ${total}장 순서 지정됨 (다시 누르면 번호 취소)`;
+        orderApplyBtn.textContent = `선택한 순서로 적용 (${k}장)`;
+        orderApplyBtn.disabled = false;
+      }
+    }
+
+    function openOrderModal(slides, onApply) {
+      orderCandidates = slides.slice();
+      orderPicked = [];
+      orderApplyCallback = onApply;
+      renderOrderGrid();
+      orderModal.classList.add("open");
+    }
+
+    function closeOrderModal() {
+      orderModal.classList.remove("open");
+      orderApplyCallback = null;
+    }
+
+    orderCloseBtn.onclick = () => closeOrderModal();
+    orderClearBtn.onclick = () => { orderPicked = []; renderOrderGrid(); };
+    orderKeepBtn.onclick = () => {
+      const cb = orderApplyCallback;
+      const result = orderCandidates.slice();
+      closeOrderModal();
+      cb && cb(result);
+    };
+    orderApplyBtn.onclick = () => {
+      const cb = orderApplyCallback;
+      const result = orderPicked.length >= 2
+        ? orderPicked.map((i) => orderCandidates[i])
+        : orderCandidates.slice();
+      closeOrderModal();
+      cb && cb(result);
+    };
+
+    function applyOrderedSlides(orderedSlides, msg) {
+      state.slides = orderedSlides;
       state.isSample = false;
       state.idx = 0;
       state.nextIdx = 0;
@@ -1734,8 +1932,28 @@
       renderStrip();
       drawFrame();
       setProgressUI(0, "대기 중 · 0%");
-      statusMsg.textContent = `선택하신 순서대로 ${loaded.length}장의 사진이 적용됐어요!`;
+      statusMsg.textContent = msg || `${orderedSlides.length}장의 사진 순서가 적용됐어요!`;
+    }
+
+    openOrderBtn.onclick = () => {
+      if (state.isPlaying || state.slides.length < 2) return;
+      openOrderModal(state.slides, (ordered) => {
+        applyOrderedSlides(ordered, `지정하신 번호 순서대로 ${ordered.length}장을 정렬했어요!`);
+      });
+    };
+
+    fileInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const loaded = await loadImageFiles(files);
       fileInput.value = "";
+      if (loaded.length >= 2) {
+        openOrderModal(loaded, (ordered) => {
+          applyOrderedSlides(ordered, `선택하신 순서대로 ${ordered.length}장의 사진이 적용됐어요!`);
+        });
+      } else {
+        applyOrderedSlides(loaded, `${loaded.length}장의 사진이 적용됐어요!`);
+      }
     });
 
     addFileInput.addEventListener("change", async (e) => {
