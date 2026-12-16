@@ -1,50 +1,50 @@
 [
   {
-    "name": "스타페리",
-    "src": "stickers/hk_star_ferry.gif"
+    "name": "네온사인 (캐릭터)",
+    "src": "stickers/v1_neon_sign.gif"
   },
   {
-    "name": "에그타르트",
-    "src": "stickers/hk_egg_tart.gif"
+    "name": "스타페리 (캐릭터)",
+    "src": "stickers/v1_star_ferry.gif"
   },
   {
-    "name": "트램",
-    "src": "stickers/hk_tram.gif"
+    "name": "파인애플번 (캐릭터)",
+    "src": "stickers/v1_pineapple_bun.gif"
   },
   {
-    "name": "네온사인",
-    "src": "stickers/hk_neon_sign.gif"
+    "name": "딤섬 (캐릭터)",
+    "src": "stickers/v1_dimsum.gif"
   },
   {
-    "name": "딤섬",
-    "src": "stickers/hk_dimsum.gif"
+    "name": "에그타르트 (캐릭터)",
+    "src": "stickers/v1_egg_tart.gif"
   },
   {
-    "name": "파인애플번",
-    "src": "stickers/hk_pineapple_bun.gif"
+    "name": "트램 (캐릭터)",
+    "src": "stickers/v1_tram.gif"
   },
   {
-    "name": "네온간판",
-    "src": "stickers/hk_neon_board.gif"
+    "name": "네온간판 (손그림)",
+    "src": "stickers/v2_neon_board.gif"
   },
   {
-    "name": "택시",
-    "src": "stickers/hk_taxi.gif"
+    "name": "택시 (손그림)",
+    "src": "stickers/v2_taxi.gif"
   },
   {
-    "name": "스타페리 2",
-    "src": "stickers/hk_star_ferry_2.gif"
+    "name": "스타페리 (손그림)",
+    "src": "stickers/v2_star_ferry.gif"
   },
   {
-    "name": "트램 2",
-    "src": "stickers/hk_tram_2.gif"
+    "name": "트램 (손그림)",
+    "src": "stickers/v2_tram.gif"
   },
   {
-    "name": "밀크티번",
-    "src": "stickers/hk_milktea_bun.gif"
+    "name": "밀크티번 (손그림)",
+    "src": "stickers/v2_milktea_bun.gif"
   },
   {
-    "name": "우표스탬프",
-    "src": "stickers/hk_stamp.gif"
+    "name": "우표스탬프 (손그림)",
+    "src": "stickers/v2_stamp.gif"
   }
 ]
