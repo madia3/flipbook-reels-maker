@@ -686,6 +686,18 @@
           </div>
           <input type="range" id="caseScaleRange" min="45" max="135" step="1" value="100" />
         </div>
+        <div class="speed-bar">
+          <div class="speed-bar-head">
+            <span>태엽기계 회전</span>
+            <span class="speed-val" id="caseRotLabel">0°</span>
+          </div>
+          <input type="range" id="caseRotRange" min="-180" max="180" step="1" value="0" />
+        </div>
+        <div class="sticker-actions">
+          <button class="btn-secondary" id="caseFlipXBtn">↔ 좌우 반전</button>
+          <button class="btn-secondary" id="caseFlipYBtn">↕ 상하 반전</button>
+          <button class="btn-secondary" id="caseResetRotBtn">↺ 각도 0°</button>
+        </div>
         <label class="toggle-row">
           <span>하단 페이지 표시 (01 / 05)</span>
           <input type="checkbox" id="showCounterToggle" checked />
@@ -817,6 +829,9 @@
       offsetX: Number(localStorage.getItem("flip_offset_x")) || 0,
       offsetY: Number(localStorage.getItem("flip_offset_y")) || 0,
       caseScale: Number(localStorage.getItem("flip_case_scale")) || 1,
+      caseRot: Number(localStorage.getItem("flip_case_rot")) || 0,
+      caseFlipX: localStorage.getItem("flip_case_flip_x") === "1",
+      caseFlipY: localStorage.getItem("flip_case_flip_y") === "1",
       showCounter: localStorage.getItem("flip_show_counter") !== "0",
       titleX: Number(localStorage.getItem("flip_title_x")) || 0,
       titleY: Number(localStorage.getItem("flip_title_y")) || 354,
@@ -1120,6 +1135,14 @@
       const sw = ww * scale + bleed * 2;
       const sh = wh * scale + bleed * 2;
 
+      const caseCenterX = dx + dw / 2;
+      const caseCenterY = dy + dh / 2;
+      ctx.save();
+      ctx.translate(caseCenterX, caseCenterY);
+      ctx.rotate(state.caseRot);
+      ctx.scale(state.caseFlipX ? -1 : 1, state.caseFlipY ? -1 : 1);
+      ctx.translate(-caseCenterX, -caseCenterY);
+
       // 1) Draw flipping photo cards inside window area first
       if (state.slides.length > 0) {
         const currIdx = state.idx % state.slides.length;
@@ -1376,6 +1399,7 @@
           ctx.drawImage(scaledCase, Math.round(dx), Math.round(dy + shakeY));
         }
       }
+      ctx.restore();
 
       // 3) Frame counter below toy (optional)
       if (state.showCounter) {
@@ -2149,13 +2173,32 @@
     const resetTitlePosBtn = document.getElementById("resetTitlePosBtn");
     const caseScaleRange = document.getElementById("caseScaleRange");
     const caseScaleLabel = document.getElementById("caseScaleLabel");
+    const caseRotRange = document.getElementById("caseRotRange");
+    const caseRotLabel = document.getElementById("caseRotLabel");
+    const caseFlipXBtn = document.getElementById("caseFlipXBtn");
+    const caseFlipYBtn = document.getElementById("caseFlipYBtn");
+    const caseResetRotBtn = document.getElementById("caseResetRotBtn");
     const titleScaleRange = document.getElementById("titleScaleRange");
     const titleScaleLabel = document.getElementById("titleScaleLabel");
     const showCounterToggle = document.getElementById("showCounterToggle");
 
+    function normDegLocal(rad) {
+      let deg = Math.round((rad * 180) / Math.PI) % 360;
+      if (deg > 180) deg -= 360;
+      if (deg < -180) deg += 360;
+      return deg;
+    }
+
     function syncTransformUI() {
       caseScaleRange.value = String(Math.round(state.caseScale * 100));
       caseScaleLabel.textContent = `${Math.round(state.caseScale * 100)}%`;
+      const cDeg = normDegLocal(state.caseRot);
+      caseRotRange.value = String(cDeg);
+      caseRotLabel.textContent = `${cDeg}°`;
+      caseFlipXBtn.classList.toggle("btn-primary", state.caseFlipX);
+      caseFlipXBtn.classList.toggle("btn-secondary", !state.caseFlipX);
+      caseFlipYBtn.classList.toggle("btn-primary", state.caseFlipY);
+      caseFlipYBtn.classList.toggle("btn-secondary", !state.caseFlipY);
       titleScaleRange.value = String(Math.round(state.titleScale * 100));
       titleScaleLabel.textContent = `${Math.round(state.titleScale * 100)}%`;
       showCounterToggle.checked = state.showCounter;
@@ -2166,6 +2209,9 @@
       localStorage.setItem("flip_offset_x", String(state.offsetX));
       localStorage.setItem("flip_offset_y", String(state.offsetY));
       localStorage.setItem("flip_case_scale", String(state.caseScale));
+      localStorage.setItem("flip_case_rot", String(state.caseRot));
+      localStorage.setItem("flip_case_flip_x", state.caseFlipX ? "1" : "0");
+      localStorage.setItem("flip_case_flip_y", state.caseFlipY ? "1" : "0");
       localStorage.setItem("flip_title_x", String(state.titleX));
       localStorage.setItem("flip_title_y", String(state.titleY));
       localStorage.setItem("flip_title_scale", String(state.titleScale));
@@ -2349,6 +2395,7 @@
         pinchOrigY = state.titleY;
       } else {
         pinchStartScale = state.caseScale;
+        pinchStartRot = state.caseRot;
         pinchOrigX = state.offsetX;
         pinchOrigY = state.offsetY;
       }
@@ -2447,6 +2494,10 @@
           state.titleY = ny;
         } else {
           state.caseScale = Math.max(0.45, Math.min(1.35, Number((pinchStartScale * ratio).toFixed(3))));
+          let rot = pinchStartRot + (angle - pinchStartAngle);
+          const norm = ((rot % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+          if (Math.abs(norm) < 0.045) rot = 0;
+          state.caseRot = rot;
           const [nx, ny] = clampCaseOffset(pinchOrigX + dMidX, pinchOrigY + dMidY);
           state.offsetX = nx;
           state.offsetY = ny;
@@ -3041,6 +3092,34 @@
       drawFrame();
     });
 
+    caseRotRange.addEventListener("input", () => {
+      state.caseRot = (Number(caseRotRange.value) * Math.PI) / 180;
+      syncTransformUI();
+      saveTransform();
+      drawFrame();
+    });
+
+    caseFlipXBtn.onclick = () => {
+      state.caseFlipX = !state.caseFlipX;
+      syncTransformUI();
+      saveTransform();
+      drawFrame();
+    };
+
+    caseFlipYBtn.onclick = () => {
+      state.caseFlipY = !state.caseFlipY;
+      syncTransformUI();
+      saveTransform();
+      drawFrame();
+    };
+
+    caseResetRotBtn.onclick = () => {
+      state.caseRot = 0;
+      syncTransformUI();
+      saveTransform();
+      drawFrame();
+    };
+
     titleScaleRange.addEventListener("input", () => {
       state.titleScale = Number(titleScaleRange.value) / 100;
       syncTransformUI();
@@ -3058,13 +3137,16 @@
       state.offsetX = 0;
       state.offsetY = 0;
       state.caseScale = 1;
+      state.caseRot = 0;
+      state.caseFlipX = false;
+      state.caseFlipY = false;
       state.titleX = 0;
       state.titleY = 354;
       state.titleScale = 1;
       syncTransformUI();
       saveTransform();
       drawFrame();
-      statusMsg.textContent = "태엽기계와 제목의 위치·크기를 초기화했어요.";
+      statusMsg.textContent = "태엽기계와 제목의 위치·크기·회전·반전을 초기화했어요.";
     };
 
     resetTitlePosBtn.onclick = () => {
