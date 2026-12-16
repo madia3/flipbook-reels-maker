@@ -405,8 +405,12 @@
 
       <div class="box">
         <div class="box-title">
-          <span>배경 (사진 · 동영상)</span>
+          <span>배경 (카메라 · 사진 · 동영상)</span>
           <button class="btn-secondary" id="resetBgBtn" style="padding:6px 10px;font-size:12px;">기본 배경으로</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
+          <button class="btn-dark" id="cameraBtn">📸 실시간 카메라 켜기</button>
+          <button class="btn-secondary" id="flipCamBtn" style="display:none;padding:12px 12px;" title="전/후면 카메라 전환">🔄 전환</button>
         </div>
         <label class="file-btn btn-secondary" style="width:100%;">
           🎬 배경 사진 또는 동영상 고르기
@@ -474,6 +478,8 @@
     const fileInput = document.getElementById("fileInput");
     const bgInput = document.getElementById("bgInput");
     const resetBgBtn = document.getElementById("resetBgBtn");
+    const cameraBtn = document.getElementById("cameraBtn");
+    const flipCamBtn = document.getElementById("flipCamBtn");
     const titleInput = document.getElementById("titleInput");
 
     const bgVideo = document.createElement("video");
@@ -482,9 +488,20 @@
     bgVideo.playsInline = true;
     bgVideo.setAttribute("playsinline", "");
     bgVideo.setAttribute("muted", "");
-    let bgMode = "default"; // "default" | "image" | "video"
+
+    const bgCamera = document.createElement("video");
+    bgCamera.muted = true;
+    bgCamera.autoplay = true;
+    bgCamera.playsInline = true;
+    bgCamera.setAttribute("playsinline", "");
+    bgCamera.setAttribute("muted", "");
+    bgCamera.setAttribute("autoplay", "");
+
+    let bgMode = "default"; // "default" | "image" | "video" | "camera"
     let bgImageCanvas = null;
     let bgVideoUrl = null;
+    let cameraStream = null;
+    let cameraFacing = "environment"; // "environment" (rear) | "user" (front)
     let videoLoopId = null;
     const defaultBgImg = new Image();
     defaultBgImg.onload = () => { casingDirty = true; drawFrame(); };
@@ -660,8 +677,8 @@
     }
 
     function drawImageCover(c, img, dx, dy, dw, dh) {
-      const iw = img.naturalWidth || img.width;
-      const ih = img.naturalHeight || img.height;
+      const iw = img.videoWidth || img.naturalWidth || img.width;
+      const ih = img.videoHeight || img.naturalHeight || img.height;
       if (!iw || !ih) return;
       const ir = iw / ih, dr = dw / dh;
       let sx, sy, sw, sh;
@@ -751,7 +768,15 @@
       const C = CASES[state.theme];
       const W = canvas.width, H = canvas.height;
 
-      if (bgMode === "video" && bgVideo.readyState >= 2) {
+      if (bgMode === "camera" && bgCamera.readyState >= 2) {
+        ctx.save();
+        if (cameraFacing === "user") {
+          ctx.translate(W, 0);
+          ctx.scale(-1, 1);
+        }
+        drawImageCover(ctx, bgCamera, 0, 0, W, H);
+        ctx.restore();
+      } else if (bgMode === "video" && bgVideo.readyState >= 2) {
         drawImageCover(ctx, bgVideo, 0, 0, W, H);
         ctx.fillStyle = "rgba(0,0,0,0.22)";
         ctx.fillRect(0, 0, W, H);
@@ -1265,19 +1290,109 @@
       if (bgVideoUrl) { URL.revokeObjectURL(bgVideoUrl); bgVideoUrl = null; }
     }
 
+    function updateCameraUI(active) {
+      if (active) {
+        cameraBtn.textContent = "⏹ 카메라 끄기";
+        cameraBtn.classList.remove("btn-dark");
+        cameraBtn.classList.add("btn-primary");
+        flipCamBtn.style.display = "inline-flex";
+      } else {
+        cameraBtn.textContent = "📸 실시간 카메라 켜기";
+        cameraBtn.classList.remove("btn-primary");
+        cameraBtn.classList.add("btn-dark");
+        flipCamBtn.style.display = "none";
+      }
+    }
+
+    function stopCamera(resetToDefault = false) {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach((t) => t.stop());
+        cameraStream = null;
+      }
+      bgCamera.pause();
+      bgCamera.srcObject = null;
+      updateCameraUI(false);
+      if (resetToDefault && bgMode === "camera") {
+        if (videoLoopId) { cancelAnimationFrame(videoLoopId); videoLoopId = null; }
+        bgMode = "default";
+        casingDirty = true;
+        drawFrame();
+      }
+    }
+
     function startBgVideoLoop() {
+      if (videoLoopId) { cancelAnimationFrame(videoLoopId); videoLoopId = null; }
       function tick() {
-        if (bgMode !== "video") return;
+        if (bgMode !== "video" && bgMode !== "camera") { videoLoopId = null; return; }
         if (!state.isPlaying && state.flipProgress === 0) drawFrame();
         videoLoopId = requestAnimationFrame(tick);
       }
       videoLoopId = requestAnimationFrame(tick);
     }
 
+    async function startCamera(facing = cameraFacing) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        statusMsg.textContent = "이 브라우저에서는 카메라 연동을 지원하지 않아요. Safari나 Chrome(HTTPS)에서 열어 주세요.";
+        return;
+      }
+      stopBgVideoLoop();
+      stopCamera(false);
+      cameraFacing = facing;
+      statusMsg.textContent = "카메라를 연결하는 중...";
+
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: cameraFacing },
+            width: { ideal: 1080 },
+            height: { ideal: 1920 }
+          },
+          audio: false
+        });
+      } catch (err) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err2) {
+          statusMsg.textContent = "카메라 권한이 거부되었거나 사용할 수 없어요. 브라우저 설정에서 카메라 권한을 허용해 주세요.";
+          updateCameraUI(false);
+          return;
+        }
+      }
+
+      cameraStream = stream;
+      bgCamera.srcObject = stream;
+      bgMode = "camera";
+      updateCameraUI(true);
+
+      try {
+        await bgCamera.play();
+      } catch (e) {}
+      startBgVideoLoop();
+      statusMsg.textContent = `실시간 ${cameraFacing === "user" ? "전면(셀카)" : "후면"} 카메라가 배경에 연결됐어요!`;
+    }
+
+    cameraBtn.onclick = () => {
+      if (bgMode === "camera") {
+        stopCamera(true);
+        statusMsg.textContent = "카메라를 끄고 기본 배경으로 되돌렸어요.";
+      } else {
+        startCamera(cameraFacing);
+      }
+    };
+
+    flipCamBtn.onclick = () => {
+      const nextFacing = cameraFacing === "environment" ? "user" : "environment";
+      startCamera(nextFacing);
+    };
+
+    window.addEventListener("pagehide", () => stopCamera(false));
+
     bgInput.addEventListener("change", async (e) => {
       const f = e.target.files && e.target.files[0];
       if (!f) return;
       stopBgVideoLoop();
+      stopCamera(false);
       if (f.type.startsWith("video/")) {
         bgVideoUrl = URL.createObjectURL(f);
         bgVideo.src = bgVideoUrl;
@@ -1310,6 +1425,7 @@
 
     resetBgBtn.onclick = () => {
       stopBgVideoLoop();
+      stopCamera(false);
       bgMode = "default";
       bgImageCanvas = null;
       casingDirty = true;
