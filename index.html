@@ -286,6 +286,58 @@
       font-size: 14px;
       font-family: inherit;
     }
+    .sticker-tray {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 4px 2px;
+      min-width: 0;
+    }
+    .sticker-btn {
+      flex: 0 0 64px;
+      height: 64px;
+      padding: 6px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .sticker-btn img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .sticker-editor {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sticker-editor-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .sticker-actions {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .sticker-actions button {
+      padding: 8px 6px;
+      font-size: 12px;
+      border-radius: 9px;
+    }
     .photo-strip {
       display: flex;
       gap: 8px;
@@ -419,6 +471,43 @@
       </div>
 
       <div class="box">
+        <div class="box-title">
+          <span>스티커 꾸미기 (<span id="stickerCountSpan">0</span>개)</span>
+          <button class="btn-secondary" id="clearStickersBtn" style="padding:5px 9px;font-size:11px;">모두 지우기</button>
+        </div>
+        <div class="sticker-tray" id="stickerTray"></div>
+        <label class="file-btn btn-secondary" style="width:100%;">
+          ✨ 직접 만든 스티커 올리기 (PNG · 여러 장)
+          <input type="file" id="stickerInput" accept="image/*" multiple hidden />
+        </label>
+        <div class="sticker-editor" id="stickerEditor" style="display:none;">
+          <div class="sticker-editor-head">
+            <span id="selectedStickerName">선택된 스티커</span>
+            <button class="btn-primary" id="deleteStickerBtn" style="padding:4px 9px;font-size:11px;border-radius:8px;">🗑 삭제</button>
+          </div>
+          <div class="speed-bar">
+            <div class="speed-bar-head">
+              <span>스티커 크기</span>
+              <span class="speed-val" id="stickerScaleLabel">100%</span>
+            </div>
+            <input type="range" id="stickerScaleRange" min="25" max="300" step="2" value="100" />
+          </div>
+          <div class="speed-bar">
+            <div class="speed-bar-head">
+              <span>스티커 회전</span>
+              <span class="speed-val" id="stickerRotLabel">0°</span>
+            </div>
+            <input type="range" id="stickerRotRange" min="-180" max="180" step="1" value="0" />
+          </div>
+          <div class="sticker-actions">
+            <button class="btn-secondary" id="stickerFlipXBtn">↔ 좌우 반전</button>
+            <button class="btn-secondary" id="stickerFlipYBtn">↕ 상하 반전</button>
+            <button class="btn-secondary" id="stickerResetRotBtn">↺ 각도 0°</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="box">
         <div class="box-title"><span>틀(케이스) 스타일 & 표시</span></div>
         <div class="seg" id="themeSeg">
           <button data-theme="blue" class="active">파란색</button>
@@ -549,6 +638,8 @@
       titleX: Number(localStorage.getItem("flip_title_x")) || 0,
       titleY: Number(localStorage.getItem("flip_title_y")) || 354,
       titleScale: Number(localStorage.getItem("flip_title_scale")) || 1,
+      stickers: [],
+      selectedStickerId: null,
       leverAngle: 0
     };
 
@@ -792,7 +883,13 @@
       const dx = (W - dw) / 2 + state.offsetX;
       const dy = (H - dh) / 2 + 18 + state.offsetY;
 
-      if (state.isDragging && ((state.activeTarget === "case" && state.offsetX === 0) || (state.activeTarget === "title" && state.titleX === 0))) {
+      const activeSticker = state.selectedStickerId ? state.stickers.find(s => s.id === state.selectedStickerId) : null;
+      const snapToCenter = state.isDragging && (
+        (state.activeTarget === "case" && state.offsetX === 0) ||
+        (state.activeTarget === "title" && state.titleX === 0) ||
+        (state.activeTarget === "sticker" && activeSticker && activeSticker.x === W / 2)
+      );
+      if (snapToCenter) {
         ctx.save();
         ctx.strokeStyle = "rgba(255,255,255,0.35)";
         ctx.lineWidth = 2;
@@ -1112,6 +1209,34 @@
         ctx.fillStyle = "#ffffff";
         ctx.fillText(titleText, tx, ty);
         ctx.restore();
+      }
+
+      // 5) Stickers (position, scale, rotation, horizontal/vertical flip)
+      for (const st of state.stickers) {
+        const iw = st.img.naturalWidth || st.img.width;
+        const ih = st.img.naturalHeight || st.img.height;
+        if (!iw || !ih) continue;
+        const aspect = iw / ih;
+        const drawW = (aspect >= 1 ? st.baseSize : st.baseSize * aspect) * st.scale;
+        const drawH = (aspect >= 1 ? st.baseSize / aspect : st.baseSize) * st.scale;
+        ctx.save();
+        ctx.translate(st.x, st.y);
+        ctx.rotate(st.rotation);
+        ctx.scale(st.flipX ? -1 : 1, st.flipY ? -1 : 1);
+        ctx.drawImage(st.img, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
+
+        if (st.id === state.selectedStickerId && !state.isExporting) {
+          ctx.save();
+          ctx.translate(st.x, st.y);
+          ctx.rotate(st.rotation);
+          ctx.strokeStyle = "rgba(255,255,255,0.88)";
+          ctx.lineWidth = 3;
+          ctx.setLineDash([10, 8]);
+          roundRect(ctx, -drawW / 2 - 12, -drawH / 2 - 12, drawW + 24, drawH + 24, 16);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     }
 
@@ -1515,8 +1640,67 @@
       };
     }
 
-    function hitTestTarget(clientX, clientY) {
+    function getSelectedSticker() {
+      return state.selectedStickerId ? state.stickers.find(s => s.id === state.selectedStickerId) || null : null;
+    }
+
+    function getStickerSize(st) {
+      const iw = st.img.naturalWidth || st.img.width || 200;
+      const ih = st.img.naturalHeight || st.img.height || 200;
+      const aspect = iw / ih;
+      return {
+        w: (aspect >= 1 ? st.baseSize : st.baseSize * aspect) * st.scale,
+        h: (aspect >= 1 ? st.baseSize / aspect : st.baseSize) * st.scale
+      };
+    }
+
+    function hitTestSticker(pt) {
+      for (let i = state.stickers.length - 1; i >= 0; i--) {
+        const st = state.stickers[i];
+        const { w, h } = getStickerSize(st);
+        const dx = pt.x - st.x;
+        const dy = pt.y - st.y;
+        const cos = Math.cos(-st.rotation);
+        const sin = Math.sin(-st.rotation);
+        const lx = dx * cos - dy * sin;
+        const ly = dx * sin + dy * cos;
+        const pad = 28;
+        if (Math.abs(lx) <= w / 2 + pad && Math.abs(ly) <= h / 2 + pad) {
+          return st;
+        }
+      }
+      return null;
+    }
+
+    function clampStickerPos(x, y) {
+      const W = canvas.width, H = canvas.height;
+      const cx = Math.max(40, Math.min(W - 40, x));
+      const cy = Math.max(40, Math.min(H - 40, y));
+      return [Math.abs(cx - W / 2) < 22 ? W / 2 : Math.round(cx), Math.round(cy)];
+    }
+
+    function hitTestTarget(clientX, clientY, selectHit = false) {
       const pt = clientToCanvas(clientX, clientY);
+      const st = hitTestSticker(pt);
+      if (st) {
+        if (selectHit) {
+          state.selectedStickerId = st.id;
+          // Bring selected sticker to front
+          const idx = state.stickers.indexOf(st);
+          if (idx >= 0 && idx < state.stickers.length - 1) {
+            state.stickers.splice(idx, 1);
+            state.stickers.push(st);
+          }
+          syncStickerEditorUI();
+          drawFrame();
+        }
+        return "sticker";
+      }
+      if (selectHit && state.selectedStickerId !== null) {
+        state.selectedStickerId = null;
+        syncStickerEditorUI();
+        drawFrame();
+      }
       const box = getTitleHitBox();
       if (box && pt.x >= box.x && pt.x <= box.x + box.w && pt.y >= box.y && pt.y <= box.y + box.h) {
         return "title";
@@ -1527,7 +1711,7 @@
     const activePointers = new Map();
     let dragStartX = 0, dragStartY = 0;
     let dragOrigX = 0, dragOrigY = 0;
-    let pinchStartDist = 0, pinchStartScale = 1;
+    let pinchStartDist = 0, pinchStartScale = 1, pinchStartAngle = 0, pinchStartRot = 0;
     let pinchStartMidX = 0, pinchStartMidY = 0;
     let pinchOrigX = 0, pinchOrigY = 0;
     let dragMoved = false;
@@ -1535,7 +1719,10 @@
     function beginSingleDrag(p) {
       dragStartX = p.x;
       dragStartY = p.y;
-      if (state.activeTarget === "title") {
+      if (state.activeTarget === "sticker") {
+        const st = getSelectedSticker();
+        if (st) { dragOrigX = st.x; dragOrigY = st.y; }
+      } else if (state.activeTarget === "title") {
         dragOrigX = state.titleX;
         dragOrigY = state.titleY;
       } else {
@@ -1550,13 +1737,22 @@
       const [p1, p2] = pts;
       const midX = (p1.x + p2.x) / 2;
       const midY = (p1.y + p2.y) / 2;
-      if (state.activeTarget !== "title") {
-        state.activeTarget = hitTestTarget(midX, midY);
+      if (state.activeTarget !== "title" && state.activeTarget !== "sticker") {
+        state.activeTarget = hitTestTarget(midX, midY, true);
       }
       pinchStartDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      pinchStartAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
       pinchStartMidX = midX;
       pinchStartMidY = midY;
-      if (state.activeTarget === "title") {
+      if (state.activeTarget === "sticker") {
+        const st = getSelectedSticker();
+        if (st) {
+          pinchStartScale = st.scale;
+          pinchStartRot = st.rotation;
+          pinchOrigX = st.x;
+          pinchOrigY = st.y;
+        }
+      } else if (state.activeTarget === "title") {
         pinchStartScale = state.titleScale;
         pinchOrigX = state.titleX;
         pinchOrigY = state.titleY;
@@ -1577,7 +1773,7 @@
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (activePointers.size === 1) {
-        state.activeTarget = hitTestTarget(e.clientX, e.clientY);
+        state.activeTarget = hitTestTarget(e.clientX, e.clientY, true);
         dragMoved = false;
         beginSingleDrag({ x: e.clientX, y: e.clientY });
       } else if (activePointers.size === 2) {
@@ -1597,12 +1793,23 @@
         const [p1, p2] = Array.from(activePointers.values());
         const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
         const ratio = dist / pinchStartDist;
+        const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
         const midX = (p1.x + p2.x) / 2;
         const midY = (p1.y + p2.y) / 2;
         const dMidX = (midX - pinchStartMidX) * scaleX;
         const dMidY = (midY - pinchStartMidY) * scaleY;
 
-        if (state.activeTarget === "title") {
+        if (state.activeTarget === "sticker") {
+          const st = getSelectedSticker();
+          if (st) {
+            st.scale = Math.max(0.25, Math.min(3.0, Number((pinchStartScale * ratio).toFixed(3))));
+            st.rotation = pinchStartRot + (angle - pinchStartAngle);
+            const [nx, ny] = clampStickerPos(pinchOrigX + dMidX, pinchOrigY + dMidY);
+            st.x = nx;
+            st.y = ny;
+            syncStickerEditorUI();
+          }
+        } else if (state.activeTarget === "title") {
           state.titleScale = Math.max(0.5, Math.min(2.4, Number((pinchStartScale * ratio).toFixed(3))));
           const [nx, ny] = clampTitlePos(pinchOrigX + dMidX, pinchOrigY + dMidY);
           state.titleX = nx;
@@ -1627,7 +1834,14 @@
       }
       if (!dragMoved) return;
 
-      if (state.activeTarget === "title") {
+      if (state.activeTarget === "sticker") {
+        const st = getSelectedSticker();
+        if (st) {
+          const [nx, ny] = clampStickerPos(dragOrigX + dxPx * scaleX, dragOrigY + dyPx * scaleY);
+          st.x = nx;
+          st.y = ny;
+        }
+      } else if (state.activeTarget === "title") {
         const [nx, ny] = clampTitlePos(dragOrigX + dxPx * scaleX, dragOrigY + dyPx * scaleY);
         state.titleX = nx;
         state.titleY = ny;
@@ -1679,13 +1893,26 @@
     canvasBox.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
     canvasBox.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
 
-    // Desktop wheel zoom for convenience
+    // Desktop wheel zoom (Shift+wheel rotates sticker)
     canvasBox.addEventListener("wheel", (e) => {
       if (state.isExporting) return;
       e.preventDefault();
-      const target = hitTestTarget(e.clientX, e.clientY);
+      const target = hitTestTarget(e.clientX, e.clientY, false);
       const factor = e.deltaY < 0 ? 1.05 : 0.95;
-      if (target === "title") {
+      if (target === "sticker") {
+        const st = hitTestSticker(clientToCanvas(e.clientX, e.clientY));
+        if (st) {
+          state.selectedStickerId = st.id;
+          if (e.shiftKey) {
+            st.rotation += (e.deltaY < 0 ? -1 : 1) * (Math.PI / 36);
+          } else {
+            st.scale = Math.max(0.25, Math.min(3.0, Number((st.scale * factor).toFixed(3))));
+          }
+          syncStickerEditorUI();
+          drawFrame();
+          return;
+        }
+      } else if (target === "title") {
         state.titleScale = Math.max(0.5, Math.min(2.4, Number((state.titleScale * factor).toFixed(3))));
       } else {
         state.caseScale = Math.max(0.45, Math.min(1.35, Number((state.caseScale * factor).toFixed(3))));
@@ -1694,6 +1921,208 @@
       saveTransform();
       drawFrame();
     }, { passive: false });
+
+    // Sticker tray, folder auto-discovery, custom upload & editor controls
+    const stickerTray = document.getElementById("stickerTray");
+    const stickerInput = document.getElementById("stickerInput");
+    const stickerCountSpan = document.getElementById("stickerCountSpan");
+    const clearStickersBtn = document.getElementById("clearStickersBtn");
+    const stickerEditor = document.getElementById("stickerEditor");
+    const selectedStickerName = document.getElementById("selectedStickerName");
+    const deleteStickerBtn = document.getElementById("deleteStickerBtn");
+    const stickerScaleRange = document.getElementById("stickerScaleRange");
+    const stickerScaleLabel = document.getElementById("stickerScaleLabel");
+    const stickerRotRange = document.getElementById("stickerRotRange");
+    const stickerRotLabel = document.getElementById("stickerRotLabel");
+    const stickerFlipXBtn = document.getElementById("stickerFlipXBtn");
+    const stickerFlipYBtn = document.getElementById("stickerFlipYBtn");
+    const stickerResetRotBtn = document.getElementById("stickerResetRotBtn");
+
+    let stickerNextId = 1;
+    const trayStickerSrcs = new Set();
+
+    function normalizeDeg(rad) {
+      let deg = Math.round((rad * 180) / Math.PI) % 360;
+      if (deg > 180) deg -= 360;
+      if (deg < -180) deg += 360;
+      return deg;
+    }
+
+    function syncStickerEditorUI() {
+      stickerCountSpan.textContent = String(state.stickers.length);
+      const st = getSelectedSticker();
+      if (!st) {
+        stickerEditor.style.display = "none";
+        return;
+      }
+      stickerEditor.style.display = "flex";
+      selectedStickerName.textContent = `선택됨: ${st.name}`;
+      const pct = Math.round(st.scale * 100);
+      stickerScaleRange.value = String(pct);
+      stickerScaleLabel.textContent = `${pct}%`;
+      const deg = normalizeDeg(st.rotation);
+      stickerRotRange.value = String(deg);
+      stickerRotLabel.textContent = `${deg}°`;
+    }
+
+    function addStickerToCanvas(img, name = "스티커") {
+      const id = stickerNextId++;
+      const jitterX = ((state.stickers.length % 3) - 1) * 70;
+      const jitterY = ((Math.floor(state.stickers.length / 3) % 3) - 1) * 70;
+      const st = {
+        id,
+        img,
+        name,
+        x: canvas.width / 2 + jitterX,
+        y: canvas.height / 2 - 260 + jitterY,
+        baseSize: 280,
+        scale: 1,
+        rotation: 0,
+        flipX: false,
+        flipY: false
+      };
+      state.stickers.push(st);
+      state.selectedStickerId = id;
+      syncStickerEditorUI();
+      drawFrame();
+      statusMsg.textContent = `'${name}' 스티커가 추가됐어요! 드래그로 이동하고 두 손가락으로 크기·회전을 조절해 보세요.`;
+    }
+
+    function addTrayButton(name, src, preloadedImg = null) {
+      const key = src.split("/").pop();
+      if (trayStickerSrcs.has(key) && !preloadedImg) return;
+      trayStickerSrcs.add(key);
+
+      const btn = document.createElement("button");
+      btn.className = "sticker-btn";
+      btn.title = name;
+      const thumb = document.createElement("img");
+      thumb.src = src;
+      thumb.alt = name;
+      btn.appendChild(thumb);
+      btn.onclick = () => {
+        if (preloadedImg) {
+          addStickerToCanvas(preloadedImg, name);
+          return;
+        }
+        const im = new Image();
+        im.crossOrigin = "anonymous";
+        im.onload = () => addStickerToCanvas(im, name);
+        im.src = src;
+      };
+      stickerTray.appendChild(btn);
+    }
+
+    async function loadFolderStickers() {
+      try {
+        const res = await fetch("stickers/manifest.json");
+        if (res.ok) {
+          const list = await res.json();
+          if (Array.isArray(list)) {
+            list.forEach((item) => addTrayButton(item.name || "스티커", item.src));
+          }
+        }
+      } catch (e) {}
+
+      // Auto-discover any extra image files uploaded directly into stickers/ on GitHub Pages
+      if (location.hostname.endsWith("github.io")) {
+        try {
+          const owner = location.hostname.split(".")[0];
+          const repo = location.pathname.split("/").filter(Boolean)[0];
+          if (owner && repo) {
+            const apiRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/stickers`);
+            if (apiRes.ok) {
+              const files = await apiRes.json();
+              if (Array.isArray(files)) {
+                files
+                  .filter((f) => f.type === "file" && /\.(png|webp|svg|jpg|jpeg|gif)$/i.test(f.name))
+                  .forEach((f) => {
+                    const label = f.name.replace(/\.[^.]+$/, "");
+                    addTrayButton(label, `stickers/${encodeURIComponent(f.name)}`);
+                  });
+              }
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    stickerInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      for (const f of files) {
+        const url = URL.createObjectURL(f);
+        const im = await new Promise((res) => {
+          const img = new Image();
+          img.onload = () => res(img);
+          img.onerror = () => res(null);
+          img.src = url;
+        });
+        if (!im) { URL.revokeObjectURL(url); continue; }
+        const label = f.name.replace(/\.[^.]+$/, "") || "내 스티커";
+        addTrayButton(label, url, im);
+        addStickerToCanvas(im, label);
+      }
+      stickerInput.value = "";
+    });
+
+    stickerScaleRange.addEventListener("input", () => {
+      const st = getSelectedSticker();
+      if (!st) return;
+      st.scale = Number(stickerScaleRange.value) / 100;
+      syncStickerEditorUI();
+      drawFrame();
+    });
+
+    stickerRotRange.addEventListener("input", () => {
+      const st = getSelectedSticker();
+      if (!st) return;
+      st.rotation = (Number(stickerRotRange.value) * Math.PI) / 180;
+      syncStickerEditorUI();
+      drawFrame();
+    });
+
+    stickerFlipXBtn.onclick = () => {
+      const st = getSelectedSticker();
+      if (!st) return;
+      st.flipX = !st.flipX;
+      drawFrame();
+    };
+
+    stickerFlipYBtn.onclick = () => {
+      const st = getSelectedSticker();
+      if (!st) return;
+      st.flipY = !st.flipY;
+      drawFrame();
+    };
+
+    stickerResetRotBtn.onclick = () => {
+      const st = getSelectedSticker();
+      if (!st) return;
+      st.rotation = 0;
+      syncStickerEditorUI();
+      drawFrame();
+    };
+
+    deleteStickerBtn.onclick = () => {
+      const idx = state.stickers.findIndex((s) => s.id === state.selectedStickerId);
+      if (idx >= 0) {
+        state.stickers.splice(idx, 1);
+        state.selectedStickerId = null;
+        syncStickerEditorUI();
+        drawFrame();
+      }
+    };
+
+    clearStickersBtn.onclick = () => {
+      state.stickers = [];
+      state.selectedStickerId = null;
+      syncStickerEditorUI();
+      drawFrame();
+      statusMsg.textContent = "스티커를 모두 지웠어요.";
+    };
+
+    loadFolderStickers();
 
     caseScaleRange.addEventListener("input", () => {
       state.caseScale = Number(caseScaleRange.value) / 100;

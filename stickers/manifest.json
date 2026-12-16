@@ -1,0 +1,26 @@
+[
+  {
+    "name": "홍콩 네온",
+    "src": "stickers/hk_neon.svg"
+  },
+  {
+    "name": "홍콩 택시",
+    "src": "stickers/hk_taxi.svg"
+  },
+  {
+    "name": "HKG 스탬프",
+    "src": "stickers/hk_stamp.svg"
+  },
+  {
+    "name": "딤섬",
+    "src": "stickers/hk_dimsum.svg"
+  },
+  {
+    "name": "하트",
+    "src": "stickers/hk_heart.svg"
+  },
+  {
+    "name": "반짝이",
+    "src": "stickers/hk_sparkle.svg"
+  }
+]
