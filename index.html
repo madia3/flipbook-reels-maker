@@ -93,8 +93,25 @@
       overflow: hidden;
       background: #111318;
       position: relative;
-      cursor: pointer;
-      touch-action: manipulation;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .canvas-box.dragging { cursor: grabbing; }
+    .hint-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hint-row .hint { text-align: left; }
+    .btn-mini {
+      flex-shrink: 0;
+      padding: 5px 10px;
+      font-size: 11px;
+      border-radius: 8px;
     }
     canvas {
       width: 100%;
@@ -305,12 +322,15 @@
         </header>
       </div>
 
-      <div class="canvas-box" id="canvasBox" title="화면을 탭하면 한 장씩 넘어갑니다">
+      <div class="canvas-box" id="canvasBox" title="탭하면 한 장 넘김 · 드래그하면 위치 이동">
         <canvas id="stage" width="1080" height="1920"></canvas>
         <div class="rec-pill" id="recPill"><span class="rec-dot"></span>녹화 중...</div>
       </div>
 
-      <div class="hint">화면을 탭하거나 태엽 버튼을 누르면 다다닥 넘어가요</div>
+      <div class="hint-row">
+        <div class="hint">탭: 한 장 넘김 · 드래그: 태엽 위치 이동</div>
+        <button class="btn-secondary btn-mini" id="resetPosBtn">중앙으로</button>
+      </div>
 
       <div class="speed-bar">
         <div class="speed-bar-head">
@@ -439,6 +459,9 @@
       flipProgress: 0,
       isPlaying: false,
       isExporting: false,
+      isDragging: false,
+      offsetX: Number(localStorage.getItem("flip_offset_x")) || 0,
+      offsetY: Number(localStorage.getItem("flip_offset_y")) || 0,
       leverAngle: 0
     };
 
@@ -668,8 +691,20 @@
       const scale = (W - 60) / C.w;
       const dw = C.w * scale;
       const dh = C.h * scale;
-      const dx = (W - dw) / 2;
-      const dy = (H - dh) / 2 + 18;
+      const dx = (W - dw) / 2 + state.offsetX;
+      const dy = (H - dh) / 2 + 18 + state.offsetY;
+
+      if (state.isDragging && state.offsetX === 0) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([12, 10]);
+        ctx.beginPath();
+        ctx.moveTo(W / 2, 0);
+        ctx.lineTo(W / 2, H);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       const pRaw = state.flipProgress;
       const p = pRaw > 0 ? easeFlip(pRaw) : 0;
@@ -823,9 +858,9 @@
       ctx.textBaseline = "middle";
       ctx.font = "700 36px 'Barlow Condensed', Pretendard, sans-serif";
       ctx.fillStyle = "rgba(0,0,0,0.5)";
-      ctx.fillText(counterText, W / 2 + 2, dy + dh + 116);
+      ctx.fillText(counterText, dx + dw / 2 + 2, dy + dh + 116);
       ctx.fillStyle = "#ffffff";
-      ctx.fillText(counterText, W / 2, dy + dh + 114);
+      ctx.fillText(counterText, dx + dw / 2, dy + dh + 114);
     }
 
     function flipOnce(onDone) {
@@ -1055,8 +1090,86 @@
       statusMsg.textContent = "기본 홍콩 야경 배경으로 되돌렸어요.";
     };
 
-    document.getElementById("canvasBox").onclick = () => {
-      if (!state.isPlaying && !state.isExporting) flipOnce();
+    const canvasBox = document.getElementById("canvasBox");
+    const resetPosBtn = document.getElementById("resetPosBtn");
+    let dragPointerId = null;
+    let dragStartX = 0, dragStartY = 0;
+    let dragOrigOX = 0, dragOrigOY = 0;
+    let dragMoved = false;
+
+    function clampOffset(ox, oy) {
+      const C = CASES[state.theme];
+      const W = canvas.width, H = canvas.height;
+      const scale = (W - 60) / C.w;
+      const dw = C.w * scale;
+      const dh = C.h * scale;
+      const maxX = Math.max(120, (W - dw) / 2 + dw * 0.25);
+      const maxY = (H - dh) / 2 - 40;
+      const cx = Math.max(-maxX, Math.min(maxX, ox));
+      const cy = Math.max(-maxY, Math.min(maxY, oy));
+      return [Math.abs(cx) < 22 ? 0 : Math.round(cx), Math.round(cy)];
+    }
+
+    canvasBox.addEventListener("pointerdown", (e) => {
+      if (state.isExporting) return;
+      dragPointerId = e.pointerId;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragOrigOX = state.offsetX;
+      dragOrigOY = state.offsetY;
+      dragMoved = false;
+      canvasBox.setPointerCapture(e.pointerId);
+    });
+
+    canvasBox.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== dragPointerId) return;
+      const dxPx = e.clientX - dragStartX;
+      const dyPx = e.clientY - dragStartY;
+      if (!dragMoved && Math.hypot(dxPx, dyPx) > 6) {
+        dragMoved = true;
+        state.isDragging = true;
+        canvasBox.classList.add("dragging");
+      }
+      if (!dragMoved) return;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const [nx, ny] = clampOffset(dragOrigOX + dxPx * scaleX, dragOrigOY + dyPx * scaleY);
+      state.offsetX = nx;
+      state.offsetY = ny;
+      drawFrame();
+    });
+
+    function finishDrag(e) {
+      if (e.pointerId !== dragPointerId) return;
+      if (canvasBox.hasPointerCapture(e.pointerId)) {
+        canvasBox.releasePointerCapture(e.pointerId);
+      }
+      dragPointerId = null;
+      const wasDragged = dragMoved;
+      dragMoved = false;
+      if (state.isDragging) {
+        state.isDragging = false;
+        canvasBox.classList.remove("dragging");
+        localStorage.setItem("flip_offset_x", String(state.offsetX));
+        localStorage.setItem("flip_offset_y", String(state.offsetY));
+        drawFrame();
+      }
+      if (!wasDragged && !state.isPlaying && !state.isExporting) {
+        flipOnce();
+      }
+    }
+
+    canvasBox.addEventListener("pointerup", finishDrag);
+    canvasBox.addEventListener("pointercancel", finishDrag);
+
+    resetPosBtn.onclick = () => {
+      state.offsetX = 0;
+      state.offsetY = 0;
+      localStorage.setItem("flip_offset_x", "0");
+      localStorage.setItem("flip_offset_y", "0");
+      drawFrame();
+      statusMsg.textContent = "태엽기계를 중앙으로 맞췄어요.";
     };
 
     playBtn.onclick = () => playSequence(1);
