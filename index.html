@@ -688,21 +688,30 @@
           <span id="outputSummarySpan" style="color:var(--accent);font-size:12px;">1080×1920 · 30fps</span>
         </div>
         <div style="font-size:12px;color:var(--muted);font-weight:700;">화면 비율</div>
-        <div class="seg" id="aspectSeg">
-          <button data-aspect="9:16" class="active">9:16 릴스 (추천)</button>
-          <button data-aspect="4:5">4:5 피드</button>
-          <button data-aspect="1:1">1:1 정사각</button>
+        <div class="seg" id="aspectSeg" style="display:flex;flex-wrap:wrap;">
+          <button data-aspect="9:16" class="active" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">9:16 릴스·쇼츠</button>
+          <button data-aspect="4:5" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">4:5 인스타 피드</button>
+          <button data-aspect="1:1" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">1:1 정사각</button>
+          <button data-aspect="16:9" style="flex:1 1 calc(45% - 6px);font-size:12px;padding:8px 6px;">16:9 유튜브·가로</button>
+          <button data-aspect="4:3" style="flex:1 1 calc(45% - 6px);font-size:12px;padding:8px 6px;">4:3 클래식·블로그</button>
         </div>
         <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">해상도</div>
-        <div class="seg" id="resSeg" style="grid-template-columns:repeat(2,1fr);">
-          <button data-res="1080" class="active">FHD 1080p (추천)</button>
-          <button data-res="720">HD 720p (가벼움)</button>
+        <div class="seg" id="resSeg" style="display:flex;flex-wrap:wrap;">
+          <button data-res="540" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">540p 가벼움</button>
+          <button data-res="720" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">HD 720p</button>
+          <button data-res="1080" class="active" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">FHD 1080p (추천)</button>
+          <button data-res="1440" style="flex:1 1 calc(45% - 6px);font-size:12px;padding:8px 6px;">QHD 1440p</button>
+          <button data-res="2160" style="flex:1 1 calc(45% - 6px);font-size:12px;padding:8px 6px;">4K 2160p</button>
         </div>
         <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">프레임레이트 (FPS)</div>
-        <div class="seg" id="fpsSeg" style="grid-template-columns:repeat(2,1fr);">
-          <button data-fps="30" class="active">30 fps (인스타 추천)</button>
-          <button data-fps="60">60 fps (부드러움)</button>
+        <div class="seg" id="fpsSeg" style="display:flex;flex-wrap:wrap;">
+          <button data-fps="15" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">15 fps (GIF감성)</button>
+          <button data-fps="24" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">24 fps (영화)</button>
+          <button data-fps="30" class="active" style="flex:1 1 calc(33.33% - 6px);font-size:12px;padding:8px 6px;">30 fps (추천)</button>
+          <button data-fps="48" style="flex:1 1 calc(45% - 6px);font-size:12px;padding:8px 6px;">48 fps (부드러움)</button>
+          <button data-fps="60" style="flex:1 1 calc(45% - 6px);font-size:12px;padding:8px 6px;">60 fps (초부드러움)</button>
         </div>
+        <div id="outputNote" style="font-size:11.5px;color:var(--muted);line-height:1.45;margin-top:2px;"></div>
       </div>
     </div>
   </div>
@@ -795,9 +804,9 @@
       isSample: true,
       bgBlur: Number(localStorage.getItem("flip_bg_blur")) || 0,
       bgVideoMode: localStorage.getItem("flip_bg_video_mode") === "bounce" ? "bounce" : "loop",
-      aspect: ["9:16", "4:5", "1:1"].includes(localStorage.getItem("flip_aspect")) ? localStorage.getItem("flip_aspect") : "9:16",
-      res: Number(localStorage.getItem("flip_res")) === 720 ? 720 : 1080,
-      fps: Number(localStorage.getItem("flip_fps")) === 60 ? 60 : 30,
+      aspect: ["9:16", "4:5", "1:1", "16:9", "4:3"].includes(localStorage.getItem("flip_aspect")) ? localStorage.getItem("flip_aspect") : "9:16",
+      res: [540, 720, 1080, 1440, 2160].includes(Number(localStorage.getItem("flip_res"))) ? Number(localStorage.getItem("flip_res")) : 1080,
+      fps: [15, 24, 30, 48, 60].includes(Number(localStorage.getItem("flip_fps"))) ? Number(localStorage.getItem("flip_fps")) : 30,
       leverAngle: 0
     };
 
@@ -1073,7 +1082,7 @@
     function getTitleHitBox() {
       const text = (state.title || "").trim().toUpperCase();
       if (!text) return null;
-      const uiScale = canvas.width / 1080;
+      const uiScale = Math.min(canvas.width, canvas.height) / 1080;
       const fontSize = Math.round(51 * uiScale * state.titleScale);
       ctx.save();
       ctx.font = `800 ${fontSize}px 'Barlow Condensed', Pretendard, sans-serif`;
@@ -1095,7 +1104,7 @@
     function drawFrame() {
       const C = CASES[state.theme];
       const W = canvas.width, H = canvas.height;
-      const uiScale = W / 1080;
+      const uiScale = Math.min(W, H) / 1080;
 
       if (bgMode === "video" && bgVideo.readyState >= 2) {
         drawBlurredCover(ctx, bgVideo, W, H, state.bgBlur);
@@ -2193,14 +2202,17 @@
     function clampCaseOffset(ox, oy) {
       const C = CASES[state.theme];
       const W = canvas.width, H = canvas.height;
-      const scale = ((W - 60) / C.w) * state.caseScale;
+      const uiScale = Math.min(W, H) / 1080;
+      const maxW = W - 60 * uiScale;
+      const maxH = H * 0.62;
+      const scale = Math.min(maxW / C.w, maxH / C.h) * state.caseScale;
       const dw = C.w * scale;
       const dh = C.h * scale;
-      const maxX = Math.max(180, (W - dw) / 2 + dw * 0.35);
-      const maxY = Math.max(180, (H - dh) / 2 + dh * 0.25);
+      const maxX = Math.max(180 * uiScale, (W - dw) / 2 + dw * 0.35);
+      const maxY = Math.max(180 * uiScale, (H - dh) / 2 + dh * 0.25);
       const cx = Math.max(-maxX, Math.min(maxX, ox));
       const cy = Math.max(-maxY, Math.min(maxY, oy));
-      return [Math.abs(cx) < 22 ? 0 : Math.round(cx), Math.round(cy)];
+      return [Math.abs(cx) < 22 * uiScale ? 0 : Math.round(cx), Math.round(cy)];
     }
 
     function clampTitlePos(tx, ty) {
@@ -3183,16 +3195,23 @@
     // Output settings (Aspect Ratio, Resolution, FPS — default Instagram Reels recommended)
     const stageBadge = document.getElementById("stageBadge");
     const outputSummarySpan = document.getElementById("outputSummarySpan");
+    const outputNote = document.getElementById("outputNote");
+
+    function evenInt(n) {
+      return Math.round(n / 2) * 2;
+    }
 
     function getOutputDims(aspect, res) {
-      if (aspect === "4:5") return [res, Math.round(res * 5 / 4)];
+      if (aspect === "4:5") return [res, evenInt(res * 5 / 4)];
       if (aspect === "1:1") return [res, res];
-      return [res, Math.round(res * 16 / 9)];
+      if (aspect === "16:9") return [evenInt(res * 16 / 9), res];
+      if (aspect === "4:3") return [evenInt(res * 4 / 3), res];
+      return [res, evenInt(res * 16 / 9)];
     }
 
     function getDefaultTitleY() {
       const H = canvas.height;
-      return state.aspect === "9:16" ? Math.round(H * 0.184375) : Math.round(H * 0.12);
+      return state.aspect === "9:16" ? Math.round(H * 0.184375) : Math.round(H * 0.11);
     }
 
     function applyOutputSettings(rescaleCoords = false) {
@@ -3203,6 +3222,7 @@
       if (rescaleCoords && (oldW !== W || oldH !== H)) {
         const rx = W / oldW;
         const ry = H / oldH;
+        const rMin = Math.min(W, H) / Math.min(oldW, oldH);
         state.offsetX = Math.round(state.offsetX * rx);
         state.offsetY = Math.round(state.offsetY * ry);
         state.titleX = Math.round(state.titleX * rx);
@@ -3210,7 +3230,7 @@
         state.stickers.forEach((st) => {
           st.x = Math.round(st.x * rx);
           st.y = Math.round(st.y * ry);
-          st.baseSize = Math.round(st.baseSize * rx);
+          st.baseSize = Math.round(st.baseSize * rMin);
         });
         saveTransform();
       }
@@ -3221,13 +3241,38 @@
       casingCache.height = H;
       casingDirty = true;
 
-      const cssRatio = state.aspect === "4:5" ? "4 / 5" : state.aspect === "1:1" ? "1 / 1" : "9 / 16";
-      canvasBox.style.aspectRatio = cssRatio;
-      canvasBox.style.maxWidth = state.aspect === "9:16" ? "300px" : "320px";
+      const cssRatioMap = { "9:16": "9 / 16", "4:5": "4 / 5", "1:1": "1 / 1", "16:9": "16 / 9", "4:3": "4 / 3" };
+      canvasBox.style.aspectRatio = cssRatioMap[state.aspect] || "9 / 16";
+      canvasBox.style.maxWidth = (state.aspect === "16:9" || state.aspect === "4:3")
+        ? "440px"
+        : (state.aspect === "9:16" ? "300px" : "320px");
 
-      const resTag = state.res === 1080 ? "FHD" : "HD";
+      const resTagMap = { 540: "SD", 720: "HD", 1080: "FHD", 1440: "QHD", 2160: "4K" };
+      const resTag = resTagMap[state.res] || `${state.res}p`;
       if (stageBadge) stageBadge.textContent = `${state.aspect} ${resTag} · ${state.fps}fps`;
       if (outputSummarySpan) outputSummarySpan.textContent = `${W}×${H} · ${state.fps}fps`;
+
+      if (outputNote) {
+        if (state.res >= 1440) {
+          outputNote.style.color = "#b45309";
+          outputNote.textContent = "※ 케이스 원본 이미지(약 455px)가 크게 확대되어 1440p·4K에서는 케이스 테두리가 다소 부드럽게 보일 수 있어요. (용량·변환시간↑)";
+        } else if (state.res === 540) {
+          outputNote.style.color = "var(--muted)";
+          outputNote.textContent = "※ 파일 용량이 작아 카카오톡·블로그·빠른 공유에 적합해요.";
+        } else if (state.aspect === "16:9") {
+          outputNote.style.color = "var(--muted)";
+          outputNote.textContent = "※ 유튜브 일반 영상 · TV · PC 화면에 알맞은 가로 비율이에요.";
+        } else if (state.aspect === "4:3") {
+          outputNote.style.color = "var(--muted)";
+          outputNote.textContent = "※ 블로그 · 클래식 캠코더 감성에 알맞은 비율이에요.";
+        } else if (state.aspect === "9:16" && state.res === 1080 && state.fps === 30) {
+          outputNote.style.color = "var(--muted)";
+          outputNote.textContent = "※ 인스타그램 릴스 · 유튜브 쇼츠 · 틱톡 표준 권장 설정이에요.";
+        } else {
+          outputNote.style.color = "var(--muted)";
+          outputNote.textContent = `※ ${W}×${H} 해상도 · 초당 ${state.fps}프레임으로 저장됩니다.`;
+        }
+      }
 
       document.querySelectorAll("#aspectSeg button").forEach((b) => b.classList.toggle("active", b.dataset.aspect === state.aspect));
       document.querySelectorAll("#resSeg button").forEach((b) => b.classList.toggle("active", Number(b.dataset.res) === state.res));
@@ -3286,9 +3331,9 @@
       downloadLink.classList.remove("show");
       statusMsg.textContent = `${canvas.width}×${canvas.height} · ${state.fps}fps 영상을 만드는 중이에요...`;
 
-      const bps = state.res === 1080
-        ? (state.fps === 60 ? 10000000 : 8000000)
-        : (state.fps === 60 ? 5500000 : 4000000);
+      const pixelRatio = (canvas.width * canvas.height) / (1080 * 1920);
+      const fpsFactor = Math.max(0.65, Math.min(1.45, Math.pow(state.fps / 30, 0.55)));
+      const bps = Math.round(Math.max(2200000, Math.min(36000000, 8000000 * pixelRatio * fpsFactor)));
       const stream = canvas.captureStream(state.fps);
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(stream);
       activeRecorder = recorder;
