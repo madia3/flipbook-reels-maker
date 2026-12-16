@@ -339,62 +339,104 @@
       border-radius: 9px;
     }
     .photo-strip {
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 8px;
-      overflow-x: auto;
+      max-height: 290px;
+      overflow-y: auto;
       padding: 4px 2px;
       min-width: 0;
+      -webkit-overflow-scrolling: touch;
+    }
+    @media (min-width: 760px) {
+      .photo-strip {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
     }
     .thumb-item {
-      flex: 0 0 74px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      align-items: center;
       position: relative;
+      aspect-ratio: 3 / 4;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2.5px solid transparent;
+      background: var(--surface-2);
+      cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      transition: transform 0.12s ease, opacity 0.12s ease, border-color 0.12s ease;
+    }
+    .thumb-item.current {
+      border-color: var(--accent);
+    }
+    .thumb-item.dragging-source {
+      opacity: 0.22;
+      transform: scale(0.94);
+      border-style: dashed;
+      border-color: var(--accent);
     }
     .thumb-item img {
-      width: 74px;
-      height: 74px;
+      width: 100%;
+      height: 100%;
       object-fit: cover;
-      border-radius: 10px;
-      border: 2px solid transparent;
-      background: var(--surface-2);
+      display: block;
+      pointer-events: none;
+      -webkit-user-drag: none;
     }
-    .thumb-item.current img {
-      border-color: var(--accent);
+    .thumb-badge {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .thumb-item.current .thumb-badge {
+      background: var(--accent);
     }
     .thumb-del {
       position: absolute;
-      top: -4px; right: -4px;
-      width: 20px; height: 20px;
+      top: 4px;
+      right: 4px;
+      width: 20px;
+      height: 20px;
       border-radius: 50%;
       padding: 0;
-      font-size: 11px;
-      background: rgba(0,0,0,0.72);
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.72);
       color: #fff;
+      z-index: 2;
     }
-    .thumb-num {
+    .drag-ghost {
+      position: fixed;
+      z-index: 10000;
+      pointer-events: none;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2.5px solid var(--accent);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.38);
+      transform: translate(-50%, -50%) scale(1.08);
+      will-change: left, top;
+    }
+    .drag-ghost img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .strip-hint {
       font-size: 11px;
       color: var(--muted);
-    }
-    .thumb-move-row {
-      display: flex;
-      gap: 4px;
-      width: 100%;
-      justify-content: center;
-    }
-    .thumb-move {
-      padding: 2px 7px;
-      font-size: 10px;
-      border-radius: 6px;
-      background: var(--surface-2);
-      color: var(--text);
-      line-height: 1.3;
-    }
-    .thumb-item.drag-over img {
-      border-color: var(--mtr-blue);
-      opacity: 0.7;
+      margin-top: -2px;
     }
     .progress-wrap {
       width: 100%;
@@ -607,6 +649,7 @@
             <button class="btn-secondary" id="resetSampleBtn" style="padding:5px 8px;font-size:11px;">샘플</button>
           </div>
         </div>
+        <div class="strip-hint">사진을 꾹 눌러 드래그하면 순서를 자유롭게 바꿀 수 있어요</div>
         <div class="photo-strip" id="photoStrip"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <label class="file-btn btn-secondary">
@@ -1753,9 +1796,14 @@
       exportBtn.textContent = `🎬 동영상 저장 (${exactSec}초)`;
     }
 
-    let dragThumbIdx = null;
+    let reorderState = null;
 
-    function moveSlide(fromIdx, toIdx) {
+    function preventTouchScrollDuringReorder(e) {
+      if (reorderState && reorderState.active) e.preventDefault();
+    }
+    window.addEventListener("touchmove", preventTouchScrollDuringReorder, { passive: false });
+
+    function moveSlide(fromIdx, toIdx, redraw = true) {
       if (toIdx < 0 || toIdx >= state.slides.length || fromIdx === toIdx) return;
       const [moved] = state.slides.splice(fromIdx, 1);
       state.slides.splice(toIdx, 0, moved);
@@ -1765,8 +1813,95 @@
       state.nextIdx = state.idx;
       state.flipProgress = 0;
       renderStrip();
-      drawFrame();
+      if (redraw) drawFrame();
     }
+
+    function startThumbReorder(rs, clientX, clientY) {
+      if (rs.active) return;
+      rs.active = true;
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+      const ghost = document.createElement("div");
+      ghost.className = "drag-ghost";
+      ghost.style.width = `${rs.width}px`;
+      ghost.style.height = `${rs.height}px`;
+      ghost.style.left = `${clientX}px`;
+      ghost.style.top = `${clientY}px`;
+      const img = document.createElement("img");
+      img.src = state.slides[rs.currentIdx].thumbUrl;
+      ghost.appendChild(img);
+      document.body.appendChild(ghost);
+      rs.ghost = ghost;
+      renderStrip();
+    }
+
+    function finishThumbReorder(cancelled = false) {
+      if (!reorderState) return;
+      const rs = reorderState;
+      if (rs.timer) { clearTimeout(rs.timer); rs.timer = null; }
+      if (rs.ghost) { rs.ghost.remove(); rs.ghost = null; }
+      const wasActive = rs.active;
+      const tapIdx = rs.startIdx;
+      reorderState = null;
+
+      if (wasActive) {
+        renderStrip();
+        drawFrame();
+        if (!cancelled) statusMsg.textContent = "사진 순서를 변경했어요!";
+      } else if (!cancelled && !rs.movedTooFar && tapIdx < state.slides.length) {
+        state.idx = tapIdx;
+        state.nextIdx = tapIdx;
+        state.flipProgress = 0;
+        renderStrip();
+        drawFrame();
+      }
+    }
+
+    window.addEventListener("pointermove", (e) => {
+      if (!reorderState || e.pointerId !== reorderState.pointerId) return;
+      const rs = reorderState;
+      const dist = Math.hypot(e.clientX - rs.startX, e.clientY - rs.startY);
+
+      if (!rs.active) {
+        if (rs.isMouse && dist > 6) {
+          if (rs.timer) { clearTimeout(rs.timer); rs.timer = null; }
+          startThumbReorder(rs, e.clientX, e.clientY);
+        } else if (!rs.isMouse && dist > 10) {
+          // User is scrolling the page/grid before long-press triggered
+          rs.movedTooFar = true;
+          if (rs.timer) { clearTimeout(rs.timer); rs.timer = null; }
+          reorderState = null;
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (rs.ghost) {
+        rs.ghost.style.left = `${e.clientX}px`;
+        rs.ghost.style.top = `${e.clientY}px`;
+      }
+
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const targetEl = hit && hit.closest ? hit.closest(".thumb-item") : null;
+      if (targetEl && photoStrip.contains(targetEl)) {
+        const targetIdx = Number(targetEl.dataset.index);
+        if (!Number.isNaN(targetIdx) && targetIdx !== rs.currentIdx) {
+          const from = rs.currentIdx;
+          rs.currentIdx = targetIdx;
+          moveSlide(from, targetIdx, true);
+        }
+      }
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      if (!reorderState || e.pointerId !== reorderState.pointerId) return;
+      finishThumbReorder(false);
+    });
+
+    window.addEventListener("pointercancel", (e) => {
+      if (!reorderState || e.pointerId !== reorderState.pointerId) return;
+      finishThumbReorder(true);
+    });
 
     function renderStrip() {
       countSpan.textContent = state.slides.length;
@@ -1774,27 +1909,45 @@
       photoStrip.innerHTML = "";
       state.slides.forEach((s, i) => {
         const div = document.createElement("div");
-        div.className = "thumb-item" + (i === state.idx ? " current" : "");
-        div.draggable = true;
-        div.ondragstart = () => { dragThumbIdx = i; };
-        div.ondragover = (e) => { e.preventDefault(); div.classList.add("drag-over"); };
-        div.ondragleave = () => div.classList.remove("drag-over");
-        div.ondrop = (e) => {
-          e.preventDefault();
-          div.classList.remove("drag-over");
-          if (dragThumbIdx !== null && dragThumbIdx !== i) moveSlide(dragThumbIdx, i);
-          dragThumbIdx = null;
-        };
+        const isDraggingThis = reorderState && reorderState.active && reorderState.currentIdx === i;
+        div.className = "thumb-item" + (i === state.idx ? " current" : "") + (isDraggingThis ? " dragging-source" : "");
+        div.dataset.index = String(i);
+
+        div.addEventListener("contextmenu", (e) => e.preventDefault());
+        div.addEventListener("pointerdown", (e) => {
+          if (e.target.closest(".thumb-del")) return;
+          if (state.isPlaying || state.isExporting) return;
+          const rect = div.getBoundingClientRect();
+          const isMouse = e.pointerType === "mouse";
+          const rs = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            startIdx: i,
+            currentIdx: i,
+            width: rect.width,
+            height: rect.height,
+            isMouse,
+            active: false,
+            movedTooFar: false,
+            ghost: null,
+            timer: null
+          };
+          reorderState = rs;
+          rs.timer = setTimeout(() => {
+            if (reorderState === rs && !rs.active && !rs.movedTooFar) {
+              startThumbReorder(rs, rs.startX, rs.startY);
+            }
+          }, isMouse ? 160 : 210);
+        });
 
         const img = document.createElement("img");
         img.src = s.thumbUrl;
-        img.onclick = () => {
-          state.idx = i;
-          state.nextIdx = i;
-          state.flipProgress = 0;
-          drawFrame();
-          renderStrip();
-        };
+
+        const badge = document.createElement("span");
+        badge.className = "thumb-badge";
+        badge.textContent = String(i + 1);
+
         const del = document.createElement("button");
         del.className = "thumb-del";
         del.textContent = "×";
@@ -1809,25 +1962,8 @@
           renderStrip();
           drawFrame();
         };
-        const num = document.createElement("span");
-        num.className = "thumb-num";
-        num.textContent = `#${i + 1}`;
 
-        const moveRow = document.createElement("div");
-        moveRow.className = "thumb-move-row";
-        const leftBtn = document.createElement("button");
-        leftBtn.className = "thumb-move";
-        leftBtn.textContent = "◀";
-        leftBtn.disabled = i === 0;
-        leftBtn.onclick = (e) => { e.stopPropagation(); moveSlide(i, i - 1); };
-        const rightBtn = document.createElement("button");
-        rightBtn.className = "thumb-move";
-        rightBtn.textContent = "▶";
-        rightBtn.disabled = i === state.slides.length - 1;
-        rightBtn.onclick = (e) => { e.stopPropagation(); moveSlide(i, i + 1); };
-        moveRow.append(leftBtn, rightBtn);
-
-        div.append(img, del, num, moveRow);
+        div.append(img, badge, del);
         photoStrip.appendChild(div);
       });
     }
