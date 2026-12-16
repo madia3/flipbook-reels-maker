@@ -1404,11 +1404,14 @@
       if (progressLabel) progressLabel.textContent = text;
     }
 
+    const MAX_FALL_MS = 240;
+
     function buildFlipTimeline(totalSteps, speed) {
-      // Steady fast spin for the initial cards, then smooth wind-down on the final tail cards
-      const decelMultipliers = [1.35, 1.95, 2.9, 4.4];
-      const decelFloors = [0, 220, 360, 560];
-      const decelCount = totalSteps <= 1 ? totalSteps : Math.min(decelMultipliers.length, Math.max(1, Math.floor(totalSteps * 0.45)));
+      // Physical gravity rule: card drop speed never exceeds MAX_FALL_MS (240ms).
+      // Slower speeds & end-of-reel wind-down stretch the pause on the top catch pin instead of floating in mid-air.
+      const decelMultipliers = [1.35, 1.95, 2.9, 4.2];
+      const decelFloors = [0, 240, 400, 620];
+      const decelCount = totalSteps <= 1 ? 0 : Math.min(decelMultipliers.length, Math.max(1, Math.floor(totalSteps * 0.45)));
       const decelStart = totalSteps - decelCount;
       const steps = [];
       let tCursor = 0;
@@ -1416,16 +1419,17 @@
       for (let i = 0; i < totalSteps; i++) {
         let mult = 1;
         let floorMs = 0;
-        let holdRatio = 0.12;
-        if (i >= decelStart) {
+        if (decelCount > 0 && i >= decelStart) {
           const dIdx = i - decelStart + (decelMultipliers.length - decelCount);
           mult = decelMultipliers[dIdx];
           floorMs = decelFloors[dIdx];
-          holdRatio = 0.14 + dIdx * 0.03;
         }
-        const flipDur = Math.min(1080, Math.max(floorMs, Math.round(speed * mult)));
+        const stepInterval = Math.min(1050, Math.max(floorMs, Math.round(speed * mult)));
+        // Physical fall duration capped by gravity (MAX_FALL_MS)
+        const flipDur = Math.min(MAX_FALL_MS, Math.max(70, Math.round(stepInterval * 0.85)));
         const isLast = i === totalSteps - 1;
-        const holdDur = isLast ? 0 : Math.min(200, Math.round(flipDur * holdRatio));
+        // Remaining time is the realistic pause while the next card is held before releasing
+        const holdDur = isLast ? 0 : Math.max(16, stepInterval - flipDur);
         steps.push({
           start: tCursor,
           flipEnd: tCursor + flipDur,
@@ -1468,7 +1472,7 @@
     function flipOnce(onDone) {
       if (state.slides.length < 2) { onDone && onDone(); return; }
       state.nextIdx = (state.idx + 1) % state.slides.length;
-      const dur = state.speed;
+      const dur = Math.min(MAX_FALL_MS, Math.max(70, state.speed));
       const start = performance.now();
       playClick();
 
