@@ -500,6 +500,38 @@
   <audio id="flipAudio" src="flip.mp3" preload="auto"></audio>
 
   <div class="wrap">
+    <div class="box" style="grid-column: 1 / -1;">
+      <div class="box-title"><span>케이스</span></div>
+      <div class="seg" id="themeSeg">
+        <button data-theme="blue" class="active">파란색</button>
+        <button data-theme="red">빨간색</button>
+        <button data-theme="gray">회색</button>
+      </div>
+      <div class="speed-bar">
+        <div class="speed-bar-head">
+          <span>케이스 크기</span>
+          <span class="speed-val" id="caseScaleLabel">100%</span>
+        </div>
+        <input type="range" id="caseScaleRange" min="45" max="135" step="1" value="100" />
+      </div>
+      <div class="speed-bar">
+        <div class="speed-bar-head">
+          <span>케이스 회전</span>
+          <span class="speed-val" id="caseRotLabel">0°</span>
+        </div>
+        <input type="range" id="caseRotRange" min="-180" max="180" step="1" value="0" />
+      </div>
+      <div class="sticker-actions">
+        <button class="btn-secondary" id="caseFlipXBtn">↔ 좌우 반전</button>
+        <button class="btn-secondary" id="caseFlipYBtn">↕ 상하 반전</button>
+        <button class="btn-secondary" id="caseResetRotBtn">↺ 각도 0°</button>
+      </div>
+      <label class="toggle-row">
+        <span>하단 페이지 표시 (01 / 05)</span>
+        <input type="checkbox" id="showCounterToggle" checked />
+      </label>
+    </div>
+
     <div class="stage-card">
       <div style="width:100%">
         <header>
@@ -552,37 +584,6 @@
     </div>
 
     <div class="panel">
-      <div class="box">
-        <div class="box-title"><span>틀(케이스) 스타일 & 표시</span></div>
-        <div class="seg" id="themeSeg">
-          <button data-theme="blue" class="active">파란색</button>
-          <button data-theme="red">빨간색</button>
-          <button data-theme="gray">회색</button>
-        </div>
-        <div class="speed-bar">
-          <div class="speed-bar-head">
-            <span>태엽기계 크기</span>
-            <span class="speed-val" id="caseScaleLabel">100%</span>
-          </div>
-          <input type="range" id="caseScaleRange" min="45" max="135" step="1" value="100" />
-        </div>
-        <div class="speed-bar">
-          <div class="speed-bar-head">
-            <span>태엽기계 회전</span>
-            <span class="speed-val" id="caseRotLabel">0°</span>
-          </div>
-          <input type="range" id="caseRotRange" min="-180" max="180" step="1" value="0" />
-        </div>
-        <div class="sticker-actions">
-          <button class="btn-secondary" id="caseFlipXBtn">↔ 좌우 반전</button>
-          <button class="btn-secondary" id="caseFlipYBtn">↕ 상하 반전</button>
-          <button class="btn-secondary" id="caseResetRotBtn">↺ 각도 0°</button>
-        </div>
-        <label class="toggle-row">
-          <span>하단 페이지 표시 (01 / 05)</span>
-          <input type="checkbox" id="showCounterToggle" checked />
-        </label>
-      </div>
 
       <div class="box">
         <div class="box-title">
