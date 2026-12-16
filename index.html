@@ -378,6 +378,52 @@
       font-size: 11px;
       color: var(--muted);
     }
+    .thumb-move-row {
+      display: flex;
+      gap: 4px;
+      width: 100%;
+      justify-content: center;
+    }
+    .thumb-move {
+      padding: 2px 7px;
+      font-size: 10px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--text);
+      line-height: 1.3;
+    }
+    .thumb-item.drag-over img {
+      border-color: var(--mtr-blue);
+      opacity: 0.7;
+    }
+    .progress-wrap {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 0 2px;
+    }
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .progress-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--mtr-blue), var(--accent));
+      transition: width 0.06s linear;
+    }
     .status-msg {
       font-size: 13px;
       color: var(--muted);
@@ -425,6 +471,16 @@
         <button class="btn-secondary btn-mini" id="resetPosBtn">위치/크기 초기화</button>
       </div>
 
+      <div class="progress-wrap">
+        <div class="progress-head">
+          <span>진행 상태</span>
+          <span id="progressLabel">대기 중 · 0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+      </div>
+
       <div class="speed-bar">
         <div class="speed-bar-head">
           <span>넘김 속도</span>
@@ -447,13 +503,22 @@
       <div class="box">
         <div class="box-title">
           <span>사진 목록 (<span id="countSpan">0</span>장<span id="estDurationSpan"></span>)</span>
-          <button class="btn-secondary" id="resetSampleBtn" style="padding:6px 10px;font-size:12px;">홍콩 샘플로</button>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-secondary" id="shuffleBtn" style="padding:6px 9px;font-size:12px;">🔀 랜덤 순서</button>
+            <button class="btn-secondary" id="resetSampleBtn" style="padding:6px 9px;font-size:12px;">홍콩 샘플로</button>
+          </div>
         </div>
         <div class="photo-strip" id="photoStrip"></div>
-        <label class="file-btn btn-secondary" style="width:100%;">
-          📷 내 기념 사진 고르기 (여러 장)
-          <input type="file" id="fileInput" accept="image/*" multiple hidden />
-        </label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <label class="file-btn btn-secondary">
+            📷 새로 고르기
+            <input type="file" id="fileInput" accept="image/*" multiple hidden />
+          </label>
+          <label class="file-btn btn-dark">
+            ➕ 사진 추가
+            <input type="file" id="addFileInput" accept="image/*" multiple hidden />
+          </label>
+        </div>
       </div>
 
       <div class="box">
@@ -1325,9 +1390,45 @@
     }
 
     const stopBtn = document.getElementById("stopBtn");
+    const progressFill = document.getElementById("progressFill");
+    const progressLabel = document.getElementById("progressLabel");
+    const addFileInput = document.getElementById("addFileInput");
+    const shuffleBtn = document.getElementById("shuffleBtn");
     let playRafId = null;
     let activeRecorder = null;
     let exportStopTimer = null;
+
+    function setProgressUI(pct, text) {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      if (progressFill) progressFill.style.width = `${clamped}%`;
+      if (progressLabel) progressLabel.textContent = text;
+    }
+
+    function buildFlipTimeline(totalSteps, speed) {
+      // Steady fast spin for 1 full loop, then crisp 3-card wind-down stop
+      const decelMultipliers = [1.35, 1.85, 2.5];
+      const decelCount = Math.min(decelMultipliers.length, totalSteps);
+      const decelStart = totalSteps - decelCount;
+      const steps = [];
+      let tCursor = 0;
+
+      for (let i = 0; i < totalSteps; i++) {
+        let mult = 1;
+        if (i >= decelStart) {
+          mult = decelMultipliers[i - decelStart + (decelMultipliers.length - decelCount)];
+        }
+        const flipDur = Math.min(680, Math.round(speed * mult));
+        const holdDur = Math.min(110, Math.round(flipDur * 0.12));
+        steps.push({
+          start: tCursor,
+          flipEnd: tCursor + flipDur,
+          end: tCursor + flipDur + holdDur,
+          flipDur
+        });
+        tCursor += flipDur + holdDur;
+      }
+      return { steps, totalDur: tCursor };
+    }
 
     function stopPlayback() {
       if (playRafId) {
@@ -1348,6 +1449,7 @@
       stopBtn.disabled = true;
       drawFrame();
       updateStripHighlight();
+      setProgressUI(0, "정지됨 · 0%");
       if (activeRecorder && activeRecorder.state === "recording") {
         activeRecorder.stop();
         statusMsg.textContent = "녹화를 정지하고 영상을 저장하는 중이에요...";
@@ -1376,48 +1478,27 @@
           state.flipProgress = 0;
           drawFrame();
           updateStripHighlight();
+          const n = state.slides.length;
+          setProgressUI(((state.idx + 1) / n) * 100, `${state.idx + 1} / ${n}장`);
           onDone && onDone();
         }
       }
       playRafId = requestAnimationFrame(step);
     }
 
-    function playSequence(minLoops = 1, onComplete) {
+    function playSequence(onComplete) {
       if (state.isPlaying || state.slides.length < 2) return;
       state.isPlaying = true;
       playBtn.disabled = true;
       stopBtn.disabled = false;
 
       const n = state.slides.length;
-      const baseLoops = n < 4 ? Math.max(2, minLoops) : minLoops;
-      const randomExtra = Math.floor(Math.random() * n);
-      const totalSteps = n * baseLoops + randomExtra;
+      // Guaranteed > 1 full loop, then quick random stop within 2~4 extra cards
+      const extraSteps = 2 + Math.floor(Math.random() * 3); // 2, 3, or 4
+      const totalSteps = n + extraSteps;
       const startIdx = state.idx;
+      const { steps, totalDur } = buildFlipTimeline(totalSteps, state.speed);
 
-      // Build continuous timeline: steady fast spin, then natural spring-tension deceleration at the end
-      const decelCount = Math.max(3, Math.min(totalSteps, Math.ceil(totalSteps * 0.45)));
-      const decelStart = totalSteps - decelCount;
-      const steps = [];
-      let tCursor = 0;
-
-      for (let i = 0; i < totalSteps; i++) {
-        let mult = 1;
-        if (i >= decelStart) {
-          const u = (i - decelStart + 1) / decelCount; // (0..1]
-          mult = 1 + 2.8 * u * u;
-        }
-        const flipDur = Math.min(920, Math.round(state.speed * mult));
-        const holdDur = Math.min(180, Math.round(flipDur * 0.15));
-        steps.push({
-          start: tCursor,
-          flipEnd: tCursor + flipDur,
-          end: tCursor + flipDur + holdDur,
-          flipDur
-        });
-        tCursor += flipDur + holdDur;
-      }
-
-      const totalDur = tCursor;
       const seqStart = performance.now();
       let lastStep = -1;
       let curStepPtr = 0;
@@ -1434,6 +1515,7 @@
           if (!state.isExporting) stopBtn.disabled = true;
           drawFrame();
           updateStripHighlight();
+          setProgressUI(100, `완료 · ${totalSteps} / ${totalSteps}장 (100%)`);
           onComplete && onComplete();
           return;
         }
@@ -1462,6 +1544,9 @@
           state.flipProgress = 0;
         }
 
+        const pct = (elapsed / totalDur) * 100;
+        setProgressUI(pct, `${curStepPtr + 1} / ${totalSteps}장 · ${Math.round(pct)}%`);
+
         drawFrame();
         playRafId = requestAnimationFrame(tick);
       }
@@ -1476,23 +1561,7 @@
     }
 
     const estDurationSpan = document.getElementById("estDurationSpan");
-
-    function calcSequenceMs(totalSteps, speed) {
-      const decelCount = Math.max(3, Math.min(totalSteps, Math.ceil(totalSteps * 0.45)));
-      const decelStart = totalSteps - decelCount;
-      let total = 0;
-      for (let i = 0; i < totalSteps; i++) {
-        let mult = 1;
-        if (i >= decelStart) {
-          const u = (i - decelStart + 1) / decelCount;
-          mult = 1 + 2.8 * u * u;
-        }
-        const flipDur = Math.min(920, Math.round(speed * mult));
-        const holdDur = Math.min(180, Math.round(flipDur * 0.15));
-        total += flipDur + holdDur;
-      }
-      return total;
-    }
+    const EXPORT_END_HOLD_MS = 500;
 
     function updateDurationEstimate() {
       const n = state.slides.length;
@@ -1501,11 +1570,28 @@
         exportBtn.textContent = "🎬 동영상 저장";
         return;
       }
-      const minSec = ((calcSequenceMs(n * 2, state.speed) + 650) / 1000).toFixed(1);
-      const maxSec = ((calcSequenceMs(n * 3 - 1, state.speed) + 650) / 1000).toFixed(1);
+      const minMs = buildFlipTimeline(n + 2, state.speed).totalDur + EXPORT_END_HOLD_MS;
+      const maxMs = buildFlipTimeline(n + 4, state.speed).totalDur + EXPORT_END_HOLD_MS;
+      const minSec = (minMs / 1000).toFixed(1);
+      const maxSec = (maxMs / 1000).toFixed(1);
       const label = minSec === maxSec ? `약 ${minSec}초` : `약 ${minSec}~${maxSec}초`;
       if (estDurationSpan) estDurationSpan.textContent = ` · 예상 ${label}`;
       exportBtn.textContent = `🎬 동영상 저장 (${label})`;
+    }
+
+    let dragThumbIdx = null;
+
+    function moveSlide(fromIdx, toIdx) {
+      if (toIdx < 0 || toIdx >= state.slides.length || fromIdx === toIdx) return;
+      const [moved] = state.slides.splice(fromIdx, 1);
+      state.slides.splice(toIdx, 0, moved);
+      if (state.idx === fromIdx) state.idx = toIdx;
+      else if (fromIdx < state.idx && toIdx >= state.idx) state.idx--;
+      else if (fromIdx > state.idx && toIdx <= state.idx) state.idx++;
+      state.nextIdx = state.idx;
+      state.flipProgress = 0;
+      renderStrip();
+      drawFrame();
     }
 
     function renderStrip() {
@@ -1515,6 +1601,17 @@
       state.slides.forEach((s, i) => {
         const div = document.createElement("div");
         div.className = "thumb-item" + (i === state.idx ? " current" : "");
+        div.draggable = true;
+        div.ondragstart = () => { dragThumbIdx = i; };
+        div.ondragover = (e) => { e.preventDefault(); div.classList.add("drag-over"); };
+        div.ondragleave = () => div.classList.remove("drag-over");
+        div.ondrop = (e) => {
+          e.preventDefault();
+          div.classList.remove("drag-over");
+          if (dragThumbIdx !== null && dragThumbIdx !== i) moveSlide(dragThumbIdx, i);
+          dragThumbIdx = null;
+        };
+
         const img = document.createElement("img");
         img.src = s.thumbUrl;
         img.onclick = () => {
@@ -1541,14 +1638,27 @@
         const num = document.createElement("span");
         num.className = "thumb-num";
         num.textContent = `#${i + 1}`;
-        div.append(img, del, num);
+
+        const moveRow = document.createElement("div");
+        moveRow.className = "thumb-move-row";
+        const leftBtn = document.createElement("button");
+        leftBtn.className = "thumb-move";
+        leftBtn.textContent = "◀";
+        leftBtn.disabled = i === 0;
+        leftBtn.onclick = (e) => { e.stopPropagation(); moveSlide(i, i - 1); };
+        const rightBtn = document.createElement("button");
+        rightBtn.className = "thumb-move";
+        rightBtn.textContent = "▶";
+        rightBtn.disabled = i === state.slides.length - 1;
+        rightBtn.onclick = (e) => { e.stopPropagation(); moveSlide(i, i + 1); };
+        moveRow.append(leftBtn, rightBtn);
+
+        div.append(img, del, num, moveRow);
         photoStrip.appendChild(div);
       });
     }
 
-    fileInput.addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      if (!files.length) return;
+    async function loadImageFiles(files) {
       statusMsg.textContent = "사진을 불러오는 중...";
       const loaded = [];
       for (const f of files) {
@@ -1575,15 +1685,49 @@
         if (objUrl) URL.revokeObjectURL(objUrl);
         loaded.push({ img: cached, thumbUrl: thumb, label: f.name });
       }
+      return loaded;
+    }
+
+    fileInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const loaded = await loadImageFiles(files);
       state.slides = loaded;
       state.idx = 0;
       state.nextIdx = 0;
       state.flipProgress = 0;
       renderStrip();
       drawFrame();
+      setProgressUI(0, "대기 중 · 0%");
       statusMsg.textContent = `${loaded.length}장의 사진이 적용됐어요! 태엽 돌리기를 눌러 보세요.`;
       fileInput.value = "";
     });
+
+    addFileInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const loaded = await loadImageFiles(files);
+      state.slides = state.slides.concat(loaded);
+      renderStrip();
+      drawFrame();
+      statusMsg.textContent = `${loaded.length}장을 추가해 총 ${state.slides.length}장이 됐어요!`;
+      addFileInput.value = "";
+    });
+
+    shuffleBtn.onclick = () => {
+      if (state.isPlaying || state.slides.length < 2) return;
+      for (let i = state.slides.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.slides[i], state.slides[j]] = [state.slides[j], state.slides[i]];
+      }
+      state.idx = 0;
+      state.nextIdx = 0;
+      state.flipProgress = 0;
+      renderStrip();
+      drawFrame();
+      setProgressUI(0, "순서 섞음 · 0%");
+      statusMsg.textContent = "사진 순서를 랜덤으로 섞었어요!";
+    };
 
     document.getElementById("resetSampleBtn").onclick = () => {
       loadSampleSlides();
@@ -2672,7 +2816,7 @@
       statusMsg.textContent = "제목 위치와 크기를 기본값으로 맞췄어요.";
     };
 
-    playBtn.onclick = () => playSequence(1);
+    playBtn.onclick = () => playSequence();
     stopBtn.onclick = () => stopPlayback();
 
     // Theme & speed controls
@@ -2763,10 +2907,10 @@
       recorder.start();
       state.idx = 0;
       drawFrame();
-      playSequence(2, () => {
+      playSequence(() => {
         exportStopTimer = setTimeout(() => {
           if (recorder.state === "recording") recorder.stop();
-        }, 650);
+        }, EXPORT_END_HOLD_MS);
       });
     };
 
