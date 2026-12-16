@@ -2178,7 +2178,7 @@
 
     async function loadFolderStickers() {
       try {
-        const res = await fetch("stickers/manifest.json");
+        const res = await fetch("stickers/manifest.json", { cache: "no-cache" });
         if (res.ok) {
           const list = await res.json();
           if (Array.isArray(list)) {
