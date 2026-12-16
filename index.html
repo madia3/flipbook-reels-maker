@@ -756,20 +756,20 @@
 
     const CASES = {
       blue: {
-        src: "case_blue.png",
-        w: 457, h: 353, win: [24, 35, 222, 292],
+        src: "case_blue.png?v=3",
+        w: 1828, h: 1412, win: [96, 140, 888, 1168],
         bgTop: "#f5f0e7", bgBot: "#e8dfd1", labelColor: "#6d6458",
         img: null
       },
       red: {
-        src: "case_red.png?v=2",
-        w: 449, h: 362, win: [25, 42, 223, 300],
+        src: "case_red.png?v=3",
+        w: 1796, h: 1448, win: [100, 168, 892, 1200],
         bgTop: "#f4eee5", bgBot: "#e6dcd0", labelColor: "#6d6458",
         img: null
       },
       gray: {
-        src: "case_gray.png?v=2",
-        w: 456, h: 350, win: [24, 35, 222, 293],
+        src: "case_gray.png?v=3",
+        w: 1824, h: 1400, win: [96, 140, 888, 1172],
         bgTop: "#eee7dc", bgBot: "#dfd6c7", labelColor: "#655d52",
         img: null
       }
@@ -1967,7 +1967,7 @@
           });
         }
         const thumb = resizeToCardCanvas(sourceImg, 120, 160).toDataURL("image/jpeg", 0.8);
-        const cached = resizeToCardCanvas(sourceImg, 540, 720);
+        const cached = resizeToCardCanvas(sourceImg, 720, 960);
         if (sourceImg.close) sourceImg.close();
         if (objUrl) URL.revokeObjectURL(objUrl);
         loaded[i] = { img: cached, thumbUrl: thumb, label: f.name };
@@ -2130,7 +2130,7 @@
           u = URL.createObjectURL(f);
           src = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.src = u; });
         }
-        bgImageCanvas = resizeToCardCanvas(src, 1080, 1920);
+        bgImageCanvas = resizeToCardCanvas(src, 1440, 2560);
         if (src.close) src.close();
         if (u) URL.revokeObjectURL(u);
         bgMode = "image";
@@ -3254,8 +3254,8 @@
 
       if (outputNote) {
         if (state.res >= 1440) {
-          outputNote.style.color = "#b45309";
-          outputNote.textContent = "※ 케이스 원본 이미지(약 455px)가 크게 확대되어 1440p·4K에서는 케이스 테두리가 다소 부드럽게 보일 수 있어요. (용량·변환시간↑)";
+          outputNote.style.color = "var(--muted)";
+          outputNote.textContent = "※ 4배 업스케일 고해상도 케이스가 적용되어 선명하게 저장돼요. (파일 용량·변환 시간↑)";
         } else if (state.res === 540) {
           outputNote.style.color = "var(--muted)";
           outputNote.textContent = "※ 파일 용량이 작아 카카오톡·블로그·빠른 공유에 적합해요.";
