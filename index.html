@@ -504,7 +504,7 @@
       <div style="width:100%">
         <header>
           <h1>플립북 릴스 메이커</h1>
-          <span class="badge">9:16 FHD</span>
+          <span class="badge" id="stageBadge">9:16 FHD · 30fps</span>
         </header>
       </div>
 
@@ -672,6 +672,29 @@
           </div>
         </div>
       </div>
+
+      <div class="box">
+        <div class="box-title">
+          <span>출력 설정 (비율 · 해상도 · FPS)</span>
+          <span id="outputSummarySpan" style="color:var(--accent);font-size:12px;">1080×1920 · 30fps</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);font-weight:700;">화면 비율</div>
+        <div class="seg" id="aspectSeg">
+          <button data-aspect="9:16" class="active">9:16 릴스 (추천)</button>
+          <button data-aspect="4:5">4:5 피드</button>
+          <button data-aspect="1:1">1:1 정사각</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">해상도</div>
+        <div class="seg" id="resSeg" style="grid-template-columns:repeat(2,1fr);">
+          <button data-res="1080" class="active">FHD 1080p (추천)</button>
+          <button data-res="720">HD 720p (가벼움)</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">프레임레이트 (FPS)</div>
+        <div class="seg" id="fpsSeg" style="grid-template-columns:repeat(2,1fr);">
+          <button data-fps="30" class="active">30 fps (인스타 추천)</button>
+          <button data-fps="60">60 fps (부드러움)</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -766,6 +789,9 @@
       stickers: [],
       selectedStickerId: null,
       isSample: true,
+      aspect: ["9:16", "4:5", "1:1"].includes(localStorage.getItem("flip_aspect")) ? localStorage.getItem("flip_aspect") : "9:16",
+      res: Number(localStorage.getItem("flip_res")) === 720 ? 720 : 1080,
+      fps: Number(localStorage.getItem("flip_fps")) === 60 ? 60 : 30,
       leverAngle: 0
     };
 
@@ -968,7 +994,7 @@
       const g = casingCache.getContext("2d");
 
       if (bgMode === "image" && bgImageCanvas) {
-        g.drawImage(bgImageCanvas, 0, 0, W, H);
+        drawImageCover(g, bgImageCanvas, 0, 0, W, H);
         // Subtle vignette so white/cream title & counter stay readable
         const vig = g.createLinearGradient(0, 0, 0, H);
         vig.addColorStop(0, "rgba(0,0,0,0.42)");
@@ -1018,15 +1044,16 @@
     function getTitleHitBox() {
       const text = (state.title || "").trim().toUpperCase();
       if (!text) return null;
-      const fontSize = Math.round(51 * state.titleScale);
+      const uiScale = canvas.width / 1080;
+      const fontSize = Math.round(51 * uiScale * state.titleScale);
       ctx.save();
       ctx.font = `800 ${fontSize}px 'Barlow Condensed', Pretendard, sans-serif`;
       const tw = ctx.measureText(text).width;
       ctx.restore();
       const cx = canvas.width / 2 + state.titleX;
       const cy = state.titleY;
-      const padX = Math.max(44, fontSize * 0.8);
-      const padY = Math.max(44, fontSize * 0.75);
+      const padX = Math.max(32, fontSize * 0.8);
+      const padY = Math.max(32, fontSize * 0.75);
       return {
         x: cx - tw / 2 - padX,
         y: cy - fontSize / 2 - padY,
@@ -1039,6 +1066,7 @@
     function drawFrame() {
       const C = CASES[state.theme];
       const W = canvas.width, H = canvas.height;
+      const uiScale = W / 1080;
 
       if (bgMode === "camera" && bgCamera.readyState >= 2) {
         ctx.save();
@@ -1057,12 +1085,15 @@
         ctx.drawImage(casingCache, 0, 0);
       }
 
-      const cs = state.caseScale;
-      const scale = ((W - 60) / C.w) * cs;
+      const maxW = W - 60 * uiScale;
+      const maxH = H * 0.62;
+      const baseScale = Math.min(maxW / C.w, maxH / C.h);
+      const scale = baseScale * state.caseScale;
       const dw = C.w * scale;
       const dh = C.h * scale;
+      const cs = dw / 1020;
       const dx = (W - dw) / 2 + state.offsetX;
-      const dy = (H - dh) / 2 + 18 + state.offsetY;
+      const dy = (H - dh) / 2 + 18 * uiScale + state.offsetY;
 
       const activeSticker = state.selectedStickerId ? state.stickers.find(s => s.id === state.selectedStickerId) : null;
       const snapToCenter = state.isDragging && (
@@ -1378,7 +1409,7 @@
       // 4) Movable & resizable title
       const titleText = (state.title || "").trim().toUpperCase();
       if (titleText) {
-        const fontSize = Math.round(51 * state.titleScale);
+        const fontSize = Math.round(51 * uiScale * state.titleScale);
         const tx = W / 2 + state.titleX;
         const ty = state.titleY;
         ctx.save();
@@ -3091,7 +3122,7 @@
       state.caseFlipX = false;
       state.caseFlipY = false;
       state.titleX = 0;
-      state.titleY = 354;
+      state.titleY = getDefaultTitleY();
       state.titleScale = 1;
       syncTransformUI();
       saveTransform();
@@ -3101,7 +3132,7 @@
 
     resetTitlePosBtn.onclick = () => {
       state.titleX = 0;
-      state.titleY = 354;
+      state.titleY = getDefaultTitleY();
       state.titleScale = 1;
       syncTransformUI();
       saveTransform();
@@ -3157,6 +3188,90 @@
       drawFrame();
     });
 
+    // Output settings (Aspect Ratio, Resolution, FPS — default Instagram Reels recommended)
+    const stageBadge = document.getElementById("stageBadge");
+    const outputSummarySpan = document.getElementById("outputSummarySpan");
+
+    function getOutputDims(aspect, res) {
+      if (aspect === "4:5") return [res, Math.round(res * 5 / 4)];
+      if (aspect === "1:1") return [res, res];
+      return [res, Math.round(res * 16 / 9)];
+    }
+
+    function getDefaultTitleY() {
+      const H = canvas.height;
+      return state.aspect === "9:16" ? Math.round(H * 0.184375) : Math.round(H * 0.12);
+    }
+
+    function applyOutputSettings(rescaleCoords = false) {
+      const oldW = canvas.width || 1080;
+      const oldH = canvas.height || 1920;
+      const [W, H] = getOutputDims(state.aspect, state.res);
+
+      if (rescaleCoords && (oldW !== W || oldH !== H)) {
+        const rx = W / oldW;
+        const ry = H / oldH;
+        state.offsetX = Math.round(state.offsetX * rx);
+        state.offsetY = Math.round(state.offsetY * ry);
+        state.titleX = Math.round(state.titleX * rx);
+        state.titleY = Math.max(50, Math.min(H - 50, Math.round(state.titleY * ry)));
+        state.stickers.forEach((st) => {
+          st.x = Math.round(st.x * rx);
+          st.y = Math.round(st.y * ry);
+          st.baseSize = Math.round(st.baseSize * rx);
+        });
+        saveTransform();
+      }
+
+      canvas.width = W;
+      canvas.height = H;
+      casingCache.width = W;
+      casingCache.height = H;
+      casingDirty = true;
+
+      const cssRatio = state.aspect === "4:5" ? "4 / 5" : state.aspect === "1:1" ? "1 / 1" : "9 / 16";
+      canvasBox.style.aspectRatio = cssRatio;
+      canvasBox.style.maxWidth = state.aspect === "9:16" ? "300px" : "320px";
+
+      const resTag = state.res === 1080 ? "FHD" : "HD";
+      if (stageBadge) stageBadge.textContent = `${state.aspect} ${resTag} · ${state.fps}fps`;
+      if (outputSummarySpan) outputSummarySpan.textContent = `${W}×${H} · ${state.fps}fps`;
+
+      document.querySelectorAll("#aspectSeg button").forEach((b) => b.classList.toggle("active", b.dataset.aspect === state.aspect));
+      document.querySelectorAll("#resSeg button").forEach((b) => b.classList.toggle("active", Number(b.dataset.res) === state.res));
+      document.querySelectorAll("#fpsSeg button").forEach((b) => b.classList.toggle("active", Number(b.dataset.fps) === state.fps));
+      drawFrame();
+    }
+
+    document.querySelectorAll("#aspectSeg button").forEach((b) => {
+      b.onclick = () => {
+        if (state.isExporting) return;
+        state.aspect = b.dataset.aspect;
+        localStorage.setItem("flip_aspect", state.aspect);
+        applyOutputSettings(true);
+      };
+    });
+
+    document.querySelectorAll("#resSeg button").forEach((b) => {
+      b.onclick = () => {
+        if (state.isExporting) return;
+        state.res = Number(b.dataset.res);
+        localStorage.setItem("flip_res", String(state.res));
+        applyOutputSettings(true);
+      };
+    });
+
+    document.querySelectorAll("#fpsSeg button").forEach((b) => {
+      b.onclick = () => {
+        if (state.isExporting) return;
+        state.fps = Number(b.dataset.fps);
+        localStorage.setItem("flip_fps", String(state.fps));
+        applyOutputSettings(false);
+      };
+    });
+
+    applyOutputSettings(false);
+
     // Video export via MediaRecorder
     exportBtn.onclick = () => {
       if (state.isExporting || state.isPlaying) return;
@@ -3177,10 +3292,13 @@
       exportBtn.disabled = true;
       recPill.classList.add("on");
       downloadLink.classList.remove("show");
-      statusMsg.textContent = "한 바퀴 돌리면서 영상을 만드는 중이에요...";
+      statusMsg.textContent = `${canvas.width}×${canvas.height} · ${state.fps}fps 영상을 만드는 중이에요...`;
 
-      const stream = canvas.captureStream(60);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 }) : new MediaRecorder(stream);
+      const bps = state.res === 1080
+        ? (state.fps === 60 ? 10000000 : 8000000)
+        : (state.fps === 60 ? 5500000 : 4000000);
+      const stream = canvas.captureStream(state.fps);
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(stream);
       activeRecorder = recorder;
       const chunks = [];
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
