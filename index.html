@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>플립북 릴스 메이커</title>
+  <style>
+    :root {
+      --bg: #f4f1ea;
+      --surface: #ffffff;
+      --surface-2: #ebe6dc;
+      --text: #1c1b18;
+      --muted: #6e6a61;
+      --border: rgba(28, 27, 24, 0.12);
+      --accent: #c83228;
+      --accent-ink: #ffffff;
+      --mtr-blue: #163056;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141416;
+        --surface: #1e1f23;
+        --surface-2: #282a30;
+        --text: #f3f1eb;
+        --muted: #9b978d;
+        --border: rgba(255, 255, 255, 0.12);
+        --accent: #e0483d;
+        --accent-ink: #ffffff;
+      }
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      overflow-x: hidden;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+    }
+    @media (min-width: 760px) {
+      .wrap {
+        grid-template-columns: 360px 1fr;
+        align-items: start;
+        padding-top: 24px;
+      }
+    }
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .badge {
+      font-family: "Barlow Condensed", "Pretendard", sans-serif;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--mtr-blue);
+      color: #fff;
+    }
+    .stage-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.06);
+    }
+    .canvas-box {
+      width: 100%;
+      max-width: 300px;
+      aspect-ratio: 9 / 16;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #111318;
+      position: relative;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .rec-pill {
+      position: absolute;
+      top: 10px; left: 10px;
+      background: rgba(200, 50, 40, 0.94);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      display: none;
+      align-items: center;
+      gap: 6px;
+    }
+    .rec-pill.on { display: inline-flex; }
+    .rec-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #fff;
+      animation: blink 0.8s infinite;
+    }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.25} }
+
+    .stage-actions {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    button, .file-btn {
+      appearance: none;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 14px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+      text-decoration: none;
+    }
+    button:active, .file-btn:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .btn-dark {
+      background: var(--mtr-blue);
+      color: #fff;
+    }
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .box-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .seg button {
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 8px;
+      font-size: 13px;
+      border: 2px solid transparent;
+    }
+    .seg button.active {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+      color: var(--accent);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .speed-bar {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 4px 2px;
+    }
+    .speed-bar-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .speed-val { color: var(--accent); }
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      font-family: inherit;
+    }
+    .photo-strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 4px 2px;
+      min-width: 0;
+    }
+    .thumb-item {
+      flex: 0 0 74px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: center;
+      position: relative;
+    }
+    .thumb-item img {
+      width: 74px;
+      height: 74px;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 2px solid transparent;
+      background: var(--surface-2);
+    }
+    .thumb-item.current img {
+      border-color: var(--accent);
+    }
+    .thumb-del {
+      position: absolute;
+      top: -4px; right: -4px;
+      width: 20px; height: 20px;
+      border-radius: 50%;
+      padding: 0;
+      font-size: 11px;
+      background: rgba(0,0,0,0.72);
+      color: #fff;
+    }
+    .thumb-num {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .status-msg {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .download-ready {
+      display: none;
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: #1e7e4f;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+    }
+    .download-ready.show { display: block; }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <audio id="flipAudio" src="flip.mp3" preload="auto"></audio>
+
+  <div class="wrap">
+    <div class="stage-card">
+      <div style="width:100%">
+        <header>
+          <h1>플립북 릴스 메이커</h1>
+          <span class="badge">9:16 REELS</span>
+        </header>
+      </div>
+
+      <div class="canvas-box" id="canvasBox" title="화면을 탭하면 한 장씩 넘어갑니다">
+        <canvas id="stage" width="720" height="1280"></canvas>
+        <div class="rec-pill" id="recPill"><span class="rec-dot"></span>녹화 중...</div>
+      </div>
+
+      <div class="hint">화면을 탭하거나 태엽 버튼을 누르면 다다닥 넘어가요</div>
+
+      <div class="speed-bar">
+        <div class="speed-bar-head">
+          <span>넘김 속도</span>
+          <span class="speed-val" id="speedLabel">0.26초 · 다다닥</span>
+        </div>
+        <input type="range" id="speedRange" min="80" max="800" step="20" value="260" />
+      </div>
+
+      <div class="stage-actions">
+        <button class="btn-primary" id="playBtn">▶ 태엽 돌리기</button>
+        <button class="btn-dark" id="exportBtn">🎬 동영상 저장</button>
+      </div>
+
+      <a class="download-ready" id="downloadLink" download="flipbook-reels.webm">⬇ 영상 파일 다시 저장하기</a>
+      <div class="status-msg" id="statusMsg"></div>
+    </div>
+
+    <div class="panel">
+      <div class="box">
+        <div class="box-title">
+          <span>사진 목록 (<span id="countSpan">0</span>장)</span>
+          <button class="btn-secondary" id="resetSampleBtn" style="padding:6px 10px;font-size:12px;">홍콩 샘플로</button>
+        </div>
+        <div class="photo-strip" id="photoStrip"></div>
+        <label class="file-btn btn-secondary" style="width:100%;">
+          📷 내 기념 사진 고르기 (여러 장)
+          <input type="file" id="fileInput" accept="image/*" multiple hidden />
+        </label>
+      </div>
+
+      <div class="box">
+        <div class="box-title">
+          <span>배경 (사진 · 동영상)</span>
+          <button class="btn-secondary" id="resetBgBtn" style="padding:6px 10px;font-size:12px;">기본 배경으로</button>
+        </div>
+        <label class="file-btn btn-secondary" style="width:100%;">
+          🎬 배경 사진 또는 동영상 고르기
+          <input type="file" id="bgInput" accept="image/*,video/*" hidden />
+        </label>
+      </div>
+
+      <div class="box">
+        <div class="box-title"><span>틀(케이스) 스타일</span></div>
+        <div class="seg" id="themeSeg">
+          <button data-theme="blue" class="active">파란색</button>
+          <button data-theme="red">빨간색</button>
+          <button data-theme="gray">회색</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-title"><span>넘김 속도 프리셋</span></div>
+        <div class="seg" id="speedSeg">
+          <button data-speed="120">초고속 (0.12초)</button>
+          <button data-speed="260" class="active">다다닥 (0.26초)</button>
+          <button data-speed="520">여유 (0.52초)</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-title"><span>상단 타이틀 문구</span></div>
+        <input type="text" id="titleInput" value="HONG KONG · 2026" maxlength="26" placeholder="예: HONG KONG · 2026" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("stage");
+    const ctx = canvas.getContext("2d");
+    const flipAudio = document.getElementById("flipAudio");
+    const playBtn = document.getElementById("playBtn");
+    const exportBtn = document.getElementById("exportBtn");
+    const downloadLink = document.getElementById("downloadLink");
+    const statusMsg = document.getElementById("statusMsg");
+    const recPill = document.getElementById("recPill");
+    const photoStrip = document.getElementById("photoStrip");
+    const countSpan = document.getElementById("countSpan");
+    const fileInput = document.getElementById("fileInput");
+    const bgInput = document.getElementById("bgInput");
+    const resetBgBtn = document.getElementById("resetBgBtn");
+    const titleInput = document.getElementById("titleInput");
+
+    const bgVideo = document.createElement("video");
+    bgVideo.muted = true;
+    bgVideo.loop = true;
+    bgVideo.playsInline = true;
+    bgVideo.setAttribute("playsinline", "");
+    bgVideo.setAttribute("muted", "");
+    let bgMode = "default"; // "default" | "image" | "video"
+    let bgImageCanvas = null;
+    let bgVideoUrl = null;
+    let videoLoopId = null;
+
+    const CASES = {
+      blue: {
+        src: "case_blue.png",
+        w: 457, h: 353, win: [27, 38, 216, 279],
+        bgTop: "#f5f0e7", bgBot: "#e8dfd1", labelColor: "#6d6458",
+        img: null
+      },
+      red: {
+        src: "case_red.png",
+        w: 449, h: 362, win: [28, 45, 217, 290],
+        bgTop: "#f4eee5", bgBot: "#e6dcd0", labelColor: "#6d6458",
+        img: null
+      },
+      gray: {
+        src: "case_gray.png",
+        w: 456, h: 350, win: [27, 38, 216, 277],
+        bgTop: "#eee7dc", bgBot: "#dfd6c7", labelColor: "#655d52",
+        img: null
+      }
+    };
+
+    let state = {
+      theme: CASES[localStorage.getItem("flip_theme")] ? localStorage.getItem("flip_theme") : "blue",
+      speed: Number(localStorage.getItem("flip_speed")) || 260,
+      title: localStorage.getItem("flip_title") || "HONG KONG · 2026",
+      slides: [],
+      idx: 0,
+      nextIdx: 0,
+      flipProgress: 0,
+      isPlaying: false,
+      isExporting: false,
+      leverAngle: 0
+    };
+
+    titleInput.value = state.title;
+
+    const audioPool = [new Audio("flip.mp3"), new Audio("flip.mp3"), new Audio("flip.mp3")];
+    let audioIdx = 0;
+
+    function playClick() {
+      try {
+        const a = audioPool[audioIdx];
+        audioIdx = (audioIdx + 1) % audioPool.length;
+        a.currentTime = 0;
+        a.play().catch(() => {});
+      } catch (e) {}
+    }
+
+    // Offscreen cache for static background + casing (avoids heavy shadowBlur every frame)
+    const casingCache = document.createElement("canvas");
+    casingCache.width = 720; casingCache.height = 1280;
+    let casingDirty = true;
+
+    function resizeToCardCanvas(img, tw = 360, th = 480) {
+      const c = document.createElement("canvas");
+      c.width = tw; c.height = th;
+      const g = c.getContext("2d");
+      drawImageCover(g, img, 0, 0, tw, th);
+      return c;
+    }
+
+    function makeSampleSlide(en, zh, color, sub) {
+      const c = document.createElement("canvas");
+      c.width = 360; c.height = 480;
+      const g = c.getContext("2d");
+      g.fillStyle = color;
+      g.fillRect(0, 0, 360, 480);
+
+      g.strokeStyle = "rgba(255,255,255,0.14)";
+      g.lineWidth = 2;
+      for (let x = 0; x <= 360; x += 36) {
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 480); g.stroke();
+      }
+      for (let y = 0; y <= 480; y += 24) {
+        g.beginPath(); g.moveTo(0, y); g.lineTo(360, y); g.stroke();
+      }
+
+      const grad = g.createRadialGradient(180, 240, 40, 180, 240, 280);
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(1, "rgba(0,0,0,0.34)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 360, 480);
+
+      g.fillStyle = "rgba(0,0,0,0.34)";
+      roundRect(g, 24, 150, 312, 180, 18);
+      g.fill();
+
+      g.fillStyle = "#ffffff";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.font = "800 44px Pretendard, sans-serif";
+      g.fillText(zh, 180, 214);
+
+      g.font = "700 22px 'Barlow Condensed', Pretendard, sans-serif";
+      g.fillStyle = "rgba(255,255,255,0.92)";
+      g.fillText(en, 180, 278);
+
+      g.font = "600 16px Pretendard, sans-serif";
+      g.fillStyle = "rgba(255,255,255,0.78)";
+      g.fillText(sub, 180, 424);
+
+      return { img: c, thumbUrl: c.toDataURL("image/jpeg", 0.85), label: zh };
+    }
+
+    function loadSampleSlides() {
+      state.slides = [
+        makeSampleSlide("ADMIRALTY", "金鐘 어드미럴티", "#184f91", "ISLAND LINE · 홍콩섬"),
+        makeSampleSlide("CENTRAL", "中環 센트럴", "#c4242b", "TSUEN WAN LINE · 센트럴 마켓"),
+        makeSampleSlide("TSIM SHA TSUI", "尖沙咀 침사추이", "#b9282f", "VICTORIA HARBOUR · 야경"),
+        makeSampleSlide("WAN CHAI", "灣仔 완차이", "#125c94", "TRAM & LOCAL STREET"),
+        makeSampleSlide("DISNEYLAND", "迪士尼 디즈니랜드", "#5a3286", "RESORT LINE · 홍콩 여행")
+      ];
+      state.idx = 0;
+      state.flipProgress = 0;
+      renderStrip();
+      drawFrame();
+    }
+
+    function roundRect(c, x, y, w, h, r) {
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.arcTo(x + w, y, x + w, y + h, r);
+      c.arcTo(x + w, y + h, x, y + h, r);
+      c.arcTo(x, y + h, x, y, r);
+      c.arcTo(x, y, x + w, y, r);
+      c.closePath();
+    }
+
+    function drawImageCover(c, img, dx, dy, dw, dh) {
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return;
+      const ir = iw / ih, dr = dw / dh;
+      let sx, sy, sw, sh;
+      if (ir > dr) {
+        sh = ih; sw = ih * dr; sx = (iw - sw) / 2; sy = 0;
+      } else {
+        sw = iw; sh = iw / dr; sx = 0; sy = (ih - sh) / 2;
+      }
+      c.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    }
+
+    function drawCasingCache() {
+      const C = CASES[state.theme];
+      const W = casingCache.width, H = casingCache.height;
+      const g = casingCache.getContext("2d");
+
+      if (bgMode === "image" && bgImageCanvas) {
+        g.drawImage(bgImageCanvas, 0, 0, W, H);
+        // Subtle vignette so white/cream title & counter stay readable
+        const vig = g.createLinearGradient(0, 0, 0, H);
+        vig.addColorStop(0, "rgba(0,0,0,0.42)");
+        vig.addColorStop(0.28, "rgba(0,0,0,0.08)");
+        vig.addColorStop(0.72, "rgba(0,0,0,0.08)");
+        vig.addColorStop(1, "rgba(0,0,0,0.42)");
+        g.fillStyle = vig;
+        g.fillRect(0, 0, W, H);
+      } else {
+        const bg = g.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, C.bgTop);
+        bg.addColorStop(1, C.bgBot);
+        g.fillStyle = bg;
+        g.fillRect(0, 0, W, H);
+      }
+
+      // Custom top title above the souvenir
+      g.fillStyle = bgMode === "image" ? "#ffffff" : C.labelColor;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.font = "800 34px 'Barlow Condensed', Pretendard, sans-serif";
+      g.fillText((state.title || "HONG KONG · 2026").toUpperCase(), W / 2, 236);
+
+      casingDirty = false;
+    }
+
+    function drawFrame() {
+      const C = CASES[state.theme];
+      const W = canvas.width, H = canvas.height;
+
+      if (bgMode === "video" && bgVideo.readyState >= 2) {
+        drawImageCover(ctx, bgVideo, 0, 0, W, H);
+        ctx.fillStyle = "rgba(0,0,0,0.22)";
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "800 34px 'Barlow Condensed', Pretendard, sans-serif";
+        ctx.fillText((state.title || "HONG KONG · 2026").toUpperCase(), W / 2, 236);
+      } else {
+        if (casingDirty) drawCasingCache();
+        ctx.drawImage(casingCache, 0, 0);
+      }
+
+      const scale = (W - 40) / C.w;
+      const dw = C.w * scale;
+      const dh = C.h * scale;
+      const dx = (W - dw) / 2;
+      const dy = (1280 - dh) / 2 + 12;
+
+      const shakeY = state.flipProgress > 0 ? Math.sin(state.flipProgress * Math.PI * 2) * 2.5 : 0;
+
+      const [wx, wy, ww, wh] = C.win;
+      const sx = dx + wx * scale - 2;
+      const sy = dy + wy * scale + shakeY - 2;
+      const sw = ww * scale + 4;
+      const sh = wh * scale + 4;
+
+      // 1) Draw flipping photo cards inside window area first
+      if (state.slides.length > 0) {
+        const currIdx = state.idx % state.slides.length;
+        const nextIdx = state.nextIdx % state.slides.length;
+        const curr = state.slides[currIdx].img;
+        const next = state.slides[nextIdx].img;
+        const p = state.flipProgress;
+
+        // Deterministic slight physical misalignment per card index
+        const jitter = (idx) => ({
+          ox: Math.sin(idx * 7.3 + 1.1) * 4.5,
+          oy: Math.cos(idx * 5.7 + 0.4) * 3.5,
+          rot: Math.sin(idx * 3.9) * 0.011
+        });
+        const jCurr = jitter(currIdx);
+        const jNext = jitter(nextIdx);
+
+        // Dark mechanical interior behind cards
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sx, sy, sw, sh);
+        ctx.clip();
+        ctx.fillStyle = "#101217";
+        ctx.fillRect(sx, sy, sw, sh);
+
+        // Inset card bounds so inner gap + stacked cards edges are visible
+        const padX = 11, padTop = 9, padBot = 20;
+        const cx0 = sx + padX, cy0 = sy + padTop;
+        const cw0 = sw - padX * 2, ch0 = sh - padTop - padBot;
+        const half = ch0 / 2;
+
+        // Stacked cards peeking underneath (authentic multi-card thickness!)
+        ctx.fillStyle = "#cfd2da";
+        roundRect(ctx, cx0 + 4, cy0 + ch0 + 3, cw0 - 6, 8, 3);
+        ctx.fill();
+        ctx.fillStyle = "#9da2ae";
+        roundRect(ctx, cx0 + 9, cy0 + ch0 + 10, cw0 - 14, 7, 3);
+        ctx.fill();
+
+        const halfRoundPath = (x, y, w, h, r, isTop) => {
+          ctx.beginPath();
+          if (isTop) {
+            ctx.moveTo(x + r, y);
+            ctx.arcTo(x + w, y, x + w, y + h, r);
+            ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x, y + h);
+            ctx.arcTo(x, y, x + w, y, r);
+          } else {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + w, y);
+            ctx.arcTo(x + w, y + h, x, y + h, r);
+            ctx.arcTo(x, y + h, x, y, r);
+            ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+        };
+
+        const cr = 12;
+        const drawCardHalf = (img, isTop, j, shadeAlpha) => {
+          ctx.save();
+          ctx.translate(cx0 + cw0 / 2 + j.ox, cy0 + half + j.oy);
+          ctx.rotate(j.rot);
+          if (isTop) {
+            halfRoundPath(-cw0 / 2, -half, cw0, half, cr, true);
+            ctx.clip();
+            ctx.drawImage(img, 0, 0, img.width, img.height / 2, -cw0 / 2, -half, cw0, half);
+            ctx.strokeStyle = "rgba(255,255,255,0.65)";
+            ctx.lineWidth = 2;
+            halfRoundPath(-cw0 / 2 + 1, -half + 1, cw0 - 2, half, cr - 1, true);
+            ctx.stroke();
+            if (shadeAlpha > 0) {
+              ctx.fillStyle = `rgba(0,0,0,${shadeAlpha})`;
+              ctx.fillRect(-cw0 / 2, -half, cw0, half);
+            }
+          } else {
+            halfRoundPath(-cw0 / 2, 0, cw0, half, cr, false);
+            ctx.clip();
+            ctx.drawImage(img, 0, img.height / 2, img.width, img.height / 2, -cw0 / 2, 0, cw0, half);
+            ctx.strokeStyle = "rgba(255,255,255,0.65)";
+            ctx.lineWidth = 2;
+            halfRoundPath(-cw0 / 2 + 1, 0, cw0 - 2, half - 1, cr - 1, false);
+            ctx.stroke();
+            if (shadeAlpha > 0) {
+              ctx.fillStyle = `rgba(0,0,0,${shadeAlpha})`;
+              ctx.fillRect(-cw0 / 2, 0, cw0, half);
+            }
+          }
+          ctx.restore();
+        };
+
+        if (p <= 0) {
+          drawCardHalf(curr, true, jCurr, 0);
+          drawCardHalf(curr, false, jCurr, 0);
+        } else {
+          drawCardHalf(next, true, jNext, 0);
+          drawCardHalf(curr, false, jCurr, 0);
+
+          if (p < 0.5) {
+            const sc = Math.cos(p * Math.PI);
+            ctx.save();
+            ctx.translate(cx0 + cw0 / 2 + jCurr.ox, cy0 + half + jCurr.oy);
+            ctx.rotate(jCurr.rot);
+            ctx.scale(1, sc);
+            halfRoundPath(-cw0 / 2, -half, cw0, half, cr, true);
+            ctx.clip();
+            ctx.drawImage(curr, 0, 0, curr.width, curr.height / 2, -cw0 / 2, -half, cw0, half);
+            ctx.fillStyle = `rgba(0,0,0,${p * 0.65})`;
+            ctx.fillRect(-cw0 / 2, -half, cw0, half);
+            ctx.restore();
+          } else {
+            const sc = Math.cos((1 - p) * Math.PI);
+            ctx.save();
+            ctx.translate(cx0 + cw0 / 2 + jNext.ox, cy0 + half + jNext.oy);
+            ctx.rotate(jNext.rot);
+            ctx.scale(1, sc);
+            halfRoundPath(-cw0 / 2, 0, cw0, half, cr, false);
+            ctx.clip();
+            ctx.drawImage(next, 0, next.height / 2, next.width, next.height / 2, -cw0 / 2, 0, cw0, half);
+            ctx.fillStyle = `rgba(0,0,0,${(1 - p) * 0.55})`;
+            ctx.fillRect(-cw0 / 2, 0, cw0, half);
+            ctx.restore();
+          }
+        }
+
+        ctx.fillStyle = "rgba(0,0,0,0.75)";
+        ctx.fillRect(cx0 - 6, cy0 + half - 2, cw0 + 12, 4);
+        ctx.restore();
+      }
+
+      // 2) Draw realistic cutout case PNG directly over photos (outer cream background already transparent!)
+      if (C.img && C.img.complete) {
+        ctx.drawImage(C.img, dx, dy + shakeY, dw, dh);
+      }
+
+      // 3) Frame counter below toy
+      const total = state.slides.length || 1;
+      const curNum = ((state.flipProgress > 0.5 ? state.nextIdx : state.idx) % total) + 1;
+      ctx.fillStyle = bgMode === "default" ? C.labelColor : "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 24px 'Barlow Condensed', Pretendard, sans-serif";
+      ctx.fillText(`${String(curNum).padStart(2, "0")} / ${String(total).padStart(2, "0")}`, W / 2, dy + dh + 76);
+    }
+
+    function flipOnce(onDone) {
+      if (state.slides.length < 2) { onDone && onDone(); return; }
+      state.nextIdx = (state.idx + 1) % state.slides.length;
+      const dur = state.speed;
+      const start = performance.now();
+      playClick();
+
+      function step(now) {
+        const t = Math.min(1, (now - start) / dur);
+        state.flipProgress = t;
+        state.leverAngle += 0.35;
+        drawFrame();
+        if (t < 1) {
+          requestAnimationFrame(step);
+        } else {
+          state.idx = state.nextIdx;
+          state.flipProgress = 0;
+          drawFrame();
+          updateStripHighlight();
+          onDone && onDone();
+        }
+      }
+      requestAnimationFrame(step);
+    }
+
+    function playSequence(loops = 1, onComplete) {
+      if (state.isPlaying || state.slides.length < 2) return;
+      state.isPlaying = true;
+      playBtn.disabled = true;
+      const totalSteps = state.slides.length * loops;
+      let count = 0;
+
+      function next() {
+        if (count >= totalSteps) {
+          state.isPlaying = false;
+          playBtn.disabled = false;
+          onComplete && onComplete();
+          return;
+        }
+        count++;
+        flipOnce(() => {
+          setTimeout(next, Math.max(40, state.speed * 0.25));
+        });
+      }
+      next();
+    }
+
+    function updateStripHighlight() {
+      Array.from(photoStrip.children).forEach((el, i) => {
+        el.classList.toggle("current", i === state.idx);
+      });
+    }
+
+    function renderStrip() {
+      countSpan.textContent = state.slides.length;
+      photoStrip.innerHTML = "";
+      state.slides.forEach((s, i) => {
+        const div = document.createElement("div");
+        div.className = "thumb-item" + (i === state.idx ? " current" : "");
+        const img = document.createElement("img");
+        img.src = s.thumbUrl;
+        img.onclick = () => {
+          state.idx = i;
+          state.nextIdx = i;
+          state.flipProgress = 0;
+          drawFrame();
+          renderStrip();
+        };
+        const del = document.createElement("button");
+        del.className = "thumb-del";
+        del.textContent = "×";
+        del.onclick = (e) => {
+          e.stopPropagation();
+          if (state.slides.length <= 2) {
+            statusMsg.textContent = "최소 2장은 있어야 다다닥 넘길 수 있어요.";
+            return;
+          }
+          state.slides.splice(i, 1);
+          state.idx = state.idx % state.slides.length;
+          renderStrip();
+          drawFrame();
+        };
+        const num = document.createElement("span");
+        num.className = "thumb-num";
+        num.textContent = `#${i + 1}`;
+        div.append(img, del, num);
+        photoStrip.appendChild(div);
+      });
+    }
+
+    fileInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      statusMsg.textContent = "사진을 불러오는 중...";
+      const loaded = [];
+      for (const f of files) {
+        let sourceImg = null;
+        if (typeof createImageBitmap === "function") {
+          try {
+            sourceImg = await createImageBitmap(f, { imageOrientation: "from-image" });
+          } catch (err) {
+            sourceImg = null;
+          }
+        }
+        let objUrl = null;
+        if (!sourceImg) {
+          objUrl = URL.createObjectURL(f);
+          sourceImg = await new Promise((res) => {
+            const im = new Image();
+            im.onload = () => res(im);
+            im.src = objUrl;
+          });
+        }
+        const thumb = resizeToCardCanvas(sourceImg, 120, 160).toDataURL("image/jpeg", 0.8);
+        const cached = resizeToCardCanvas(sourceImg, 360, 480);
+        if (sourceImg.close) sourceImg.close();
+        if (objUrl) URL.revokeObjectURL(objUrl);
+        loaded.push({ img: cached, thumbUrl: thumb, label: f.name });
+      }
+      state.slides = loaded;
+      state.idx = 0;
+      state.nextIdx = 0;
+      state.flipProgress = 0;
+      renderStrip();
+      drawFrame();
+      statusMsg.textContent = `${loaded.length}장의 사진이 적용됐어요! 태엽 돌리기를 눌러 보세요.`;
+      fileInput.value = "";
+    });
+
+    document.getElementById("resetSampleBtn").onclick = () => {
+      loadSampleSlides();
+      statusMsg.textContent = "홍콩 샘플 카드로 되돌렸어요.";
+    };
+
+    function stopBgVideoLoop() {
+      if (videoLoopId) { cancelAnimationFrame(videoLoopId); videoLoopId = null; }
+      bgVideo.pause();
+      if (bgVideoUrl) { URL.revokeObjectURL(bgVideoUrl); bgVideoUrl = null; }
+    }
+
+    function startBgVideoLoop() {
+      function tick() {
+        if (bgMode !== "video") return;
+        if (state.flipProgress === 0) drawFrame();
+        videoLoopId = requestAnimationFrame(tick);
+      }
+      videoLoopId = requestAnimationFrame(tick);
+    }
+
+    bgInput.addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      stopBgVideoLoop();
+      if (f.type.startsWith("video/")) {
+        bgVideoUrl = URL.createObjectURL(f);
+        bgVideo.src = bgVideoUrl;
+        bgMode = "video";
+        bgVideo.onloadeddata = () => {
+          bgVideo.play().catch(() => {});
+          startBgVideoLoop();
+          statusMsg.textContent = "배경 동영상이 적용됐어요!";
+        };
+      } else {
+        let src = null;
+        if (typeof createImageBitmap === "function") {
+          try { src = await createImageBitmap(f, { imageOrientation: "from-image" }); } catch (err) {}
+        }
+        let u = null;
+        if (!src) {
+          u = URL.createObjectURL(f);
+          src = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.src = u; });
+        }
+        bgImageCanvas = resizeToCardCanvas(src, 720, 1280);
+        if (src.close) src.close();
+        if (u) URL.revokeObjectURL(u);
+        bgMode = "image";
+        casingDirty = true;
+        drawFrame();
+        statusMsg.textContent = "배경 사진이 적용됐어요!";
+      }
+      bgInput.value = "";
+    });
+
+    resetBgBtn.onclick = () => {
+      stopBgVideoLoop();
+      bgMode = "default";
+      bgImageCanvas = null;
+      casingDirty = true;
+      drawFrame();
+      statusMsg.textContent = "기본 스튜디오 배경으로 되돌렸어요.";
+    };
+
+    document.getElementById("canvasBox").onclick = () => {
+      if (!state.isPlaying && !state.isExporting) flipOnce();
+    };
+
+    playBtn.onclick = () => playSequence(1);
+
+    // Theme & speed controls
+    document.querySelectorAll("#themeSeg button").forEach((b) => {
+      if (b.dataset.theme === state.theme) b.classList.add("active");
+      else b.classList.remove("active");
+      b.onclick = () => {
+        state.theme = b.dataset.theme;
+        localStorage.setItem("flip_theme", state.theme);
+        document.querySelectorAll("#themeSeg button").forEach(x => x.classList.toggle("active", x === b));
+        casingDirty = true;
+        drawFrame();
+      };
+    });
+
+    const speedRange = document.getElementById("speedRange");
+    const speedLabel = document.getElementById("speedLabel");
+
+    function updateSpeedUI(ms) {
+      state.speed = Number(ms);
+      localStorage.setItem("flip_speed", String(state.speed));
+      speedRange.value = String(state.speed);
+      const sec = (state.speed / 1000).toFixed(2);
+      const tag = state.speed <= 160 ? "초고속 다다닥!" : state.speed <= 320 ? "다다닥" : state.speed <= 500 ? "보통" : "여유롭게";
+      speedLabel.textContent = `${sec}초 · ${tag}`;
+      document.querySelectorAll("#speedSeg button").forEach(x => x.classList.toggle("active", Number(x.dataset.speed) === state.speed));
+    }
+
+    speedRange.addEventListener("input", () => updateSpeedUI(speedRange.value));
+
+    document.querySelectorAll("#speedSeg button").forEach((b) => {
+      b.onclick = () => updateSpeedUI(b.dataset.speed);
+    });
+    updateSpeedUI(state.speed);
+
+    titleInput.addEventListener("input", () => {
+      state.title = titleInput.value;
+      localStorage.setItem("flip_title", state.title);
+      casingDirty = true;
+      drawFrame();
+    });
+
+    // Video export via MediaRecorder
+    exportBtn.onclick = () => {
+      if (state.isExporting || state.isPlaying) return;
+      if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
+        statusMsg.textContent = "이 기기의 브라우저에서는 직접 영상 녹화가 지원되지 않아요. 화면 녹화를 이용하시거나 PC 브라우저에서 열어 주세요!";
+        return;
+      }
+      const candidates = [
+        "video/mp4;codecs=avc1",
+        "video/mp4",
+        "video/webm;codecs=vp9",
+        "video/webm"
+      ];
+      const mimeType = candidates.find(m => MediaRecorder.isTypeSupported(m)) || "";
+      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+
+      state.isExporting = true;
+      exportBtn.disabled = true;
+      recPill.classList.add("on");
+      downloadLink.classList.remove("show");
+      statusMsg.textContent = "한 바퀴 돌리면서 영상을 만드는 중이에요...";
+
+      const stream = canvas.captureStream(30);
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3500000 }) : new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+        const url = URL.createObjectURL(blob);
+        downloadLink.href = url;
+        downloadLink.download = `flipbook-${Date.now()}.${ext}`;
+        downloadLink.classList.add("show");
+        downloadLink.click();
+        state.isExporting = false;
+        exportBtn.disabled = false;
+        recPill.classList.remove("on");
+        statusMsg.textContent = `완성됐어요! (${ext.toUpperCase()} 파일, ${(blob.size / 1024 / 1024).toFixed(2)} MB)`;
+      };
+
+      recorder.start();
+      state.idx = 0;
+      drawFrame();
+      playSequence(2, () => {
+        setTimeout(() => recorder.stop(), 350);
+      });
+    };
+
+    Object.values(CASES).forEach((c) => {
+      const im = new Image();
+      im.onload = () => drawFrame();
+      im.src = c.src;
+      c.img = im;
+    });
+
+    loadSampleSlides();
+  </script>
+</body>
+</html>
