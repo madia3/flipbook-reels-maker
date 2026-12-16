@@ -1140,24 +1140,49 @@
       requestAnimationFrame(step);
     }
 
-    function playSequence(loops = 1, onComplete) {
+    function playSequence(minLoops = 1, onComplete) {
       if (state.isPlaying || state.slides.length < 2) return;
       state.isPlaying = true;
       playBtn.disabled = true;
 
-      const totalSteps = state.slides.length * loops;
+      const n = state.slides.length;
+      const baseLoops = n < 4 ? Math.max(2, minLoops) : minLoops;
+      const randomExtra = Math.floor(Math.random() * n);
+      const totalSteps = n * baseLoops + randomExtra;
       const startIdx = state.idx;
-      const flipDur = state.speed;
-      const holdDur = Math.round(Math.min(45, state.speed * 0.14));
-      const stepDur = flipDur + holdDur;
-      const totalDur = stepDur * totalSteps;
+
+      // Build continuous timeline: steady fast spin, then natural spring-tension deceleration at the end
+      const decelCount = Math.max(3, Math.min(totalSteps, Math.ceil(totalSteps * 0.45)));
+      const decelStart = totalSteps - decelCount;
+      const steps = [];
+      let tCursor = 0;
+
+      for (let i = 0; i < totalSteps; i++) {
+        let mult = 1;
+        if (i >= decelStart) {
+          const u = (i - decelStart + 1) / decelCount; // (0..1]
+          mult = 1 + 2.8 * u * u;
+        }
+        const flipDur = Math.min(920, Math.round(state.speed * mult));
+        const holdDur = Math.min(180, Math.round(flipDur * 0.15));
+        steps.push({
+          start: tCursor,
+          flipEnd: tCursor + flipDur,
+          end: tCursor + flipDur + holdDur,
+          flipDur
+        });
+        tCursor += flipDur + holdDur;
+      }
+
+      const totalDur = tCursor;
       const seqStart = performance.now();
       let lastStep = -1;
+      let curStepPtr = 0;
 
       function tick(now) {
         const elapsed = now - seqStart;
         if (elapsed >= totalDur) {
-          state.idx = (startIdx + totalSteps) % state.slides.length;
+          state.idx = (startIdx + totalSteps) % n;
           state.nextIdx = state.idx;
           state.flipProgress = 0;
           state.isPlaying = false;
@@ -1168,22 +1193,24 @@
           return;
         }
 
-        const stepIdx = Math.floor(elapsed / stepDur);
-        const stepLocal = elapsed - stepIdx * stepDur;
-        const baseIdx = (startIdx + stepIdx) % state.slides.length;
-        const targetIdx = (baseIdx + 1) % state.slides.length;
+        while (curStepPtr < totalSteps - 1 && elapsed >= steps[curStepPtr].end) {
+          curStepPtr++;
+        }
+        const st = steps[curStepPtr];
+        const baseIdx = (startIdx + curStepPtr) % n;
+        const targetIdx = (baseIdx + 1) % n;
 
-        if (stepIdx !== lastStep) {
-          lastStep = stepIdx;
+        if (curStepPtr !== lastStep) {
+          lastStep = curStepPtr;
           playClick();
           state.idx = baseIdx;
           updateStripHighlight();
         }
 
-        if (stepLocal < flipDur) {
+        if (elapsed < st.flipEnd) {
           state.idx = baseIdx;
           state.nextIdx = targetIdx;
-          state.flipProgress = stepLocal / flipDur;
+          state.flipProgress = (elapsed - st.start) / st.flipDur;
         } else {
           state.idx = targetIdx;
           state.nextIdx = targetIdx;
@@ -1796,7 +1823,7 @@
       state.idx = 0;
       drawFrame();
       playSequence(2, () => {
-        setTimeout(() => recorder.stop(), 350);
+        setTimeout(() => recorder.stop(), 650);
       });
     };
 
