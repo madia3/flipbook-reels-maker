@@ -22,5 +22,29 @@
   {
     "name": "파인애플번",
     "src": "stickers/hk_pineapple_bun.gif"
+  },
+  {
+    "name": "네온간판",
+    "src": "stickers/hk_neon_board.gif"
+  },
+  {
+    "name": "택시",
+    "src": "stickers/hk_taxi.gif"
+  },
+  {
+    "name": "스타페리 2",
+    "src": "stickers/hk_star_ferry_2.gif"
+  },
+  {
+    "name": "트램 2",
+    "src": "stickers/hk_tram_2.gif"
+  },
+  {
+    "name": "밀크티번",
+    "src": "stickers/hk_milktea_bun.gif"
+  },
+  {
+    "name": "우표스탬프",
+    "src": "stickers/hk_stamp.gif"
   }
 ]
