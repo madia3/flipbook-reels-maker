@@ -640,14 +640,14 @@
         <div class="box-title"><span>인피니트 줌 설정</span></div>
         <div style="font-size:12px;color:var(--muted);font-weight:700;">줌 방향</div>
         <div class="seg" id="zoomDirSeg" style="grid-template-columns:repeat(2,1fr);">
-          <button data-zdir="in" class="active">🔍 무한 줌인</button>
-          <button data-zdir="out">🔭 무한 줌아웃</button>
+          <button data-zdir="in">🔍 무한 줌인</button>
+          <button data-zdir="out" class="active">🔭 무한 줌아웃</button>
         </div>
         <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">연출 스타일</div>
         <div class="seg" id="zoomStyleSeg">
-          <button data-zstyle="portal" class="active" style="font-size:12px;padding:8px 4px;">🖼️ 액자 터널</button>
+          <button data-zstyle="portal" style="font-size:12px;padding:8px 4px;">🖼️ 액자 터널</button>
           <button data-zstyle="seamless" style="font-size:12px;padding:8px 4px;">✨ 심리스</button>
-          <button data-zstyle="beat" style="font-size:12px;padding:8px 4px;">⚡ 비트 펌프</button>
+          <button data-zstyle="beat" class="active" style="font-size:12px;padding:8px 4px;">⚡ 비트 펌프</button>
         </div>
         <div class="speed-bar">
           <div class="speed-bar-head">
@@ -925,8 +925,8 @@
       theme: CASES[localStorage.getItem("flip_theme")] ? localStorage.getItem("flip_theme") : "blue",
       speed: Number(localStorage.getItem("flip_speed")) || 260,
       zoomDuration: Number(localStorage.getItem("iz_duration")) || 1400,
-      zoomDir: localStorage.getItem("iz_dir") === "out" ? "out" : "in",
-      zoomStyle: ["portal", "seamless", "beat"].includes(localStorage.getItem("iz_style")) ? localStorage.getItem("iz_style") : "portal",
+      zoomDir: localStorage.getItem("iz_dir") === "in" ? "in" : "out",
+      zoomStyle: ["portal", "seamless", "beat"].includes(localStorage.getItem("iz_style")) ? localStorage.getItem("iz_style") : "beat",
       zoomRatio: Math.max(1.4, Math.min(12.0, Number(localStorage.getItem("iz_ratio")) || 3.2)),
       zoomAnchorMode: ["fixed", "wander", "orbit", "zigzag"].includes(localStorage.getItem("iz_anchor_mode")) ? localStorage.getItem("iz_anchor_mode") : "fixed",
       zoomFocusX: Math.max(15, Math.min(85, Number(localStorage.getItem("iz_focus_x")) || 50)),
@@ -1272,31 +1272,31 @@
       return 0.0512 + 0.9488 * eased;
     }
 
-    function getZoomFocus(effectiveU, n) {
+    function getStepZoomAnchor(stepIdx, n) {
       const mode = state.zoomAnchorMode;
       if (mode === "fixed") {
         return { ux: state.zoomFocusX / 100, uy: state.zoomFocusY / 100 };
       }
       const amp = state.zoomDrift / 100; // 0.10 .. 0.38
+      const safeN = Math.max(1, n);
+      const k = state.zoomLoop ? ((stepIdx % safeN) + safeN) % safeN : Math.max(0, stepIdx);
       if (mode === "orbit") {
-        const cycles = Math.max(1, Math.round(n / 3));
-        const angle = (effectiveU / Math.max(1, n)) * Math.PI * 2 * cycles;
+        const cycles = Math.max(1, Math.round(safeN / 3));
+        const angle = (k / safeN) * Math.PI * 2 * cycles;
         return {
           ux: Math.max(0.12, Math.min(0.88, 0.5 + amp * Math.cos(angle))),
           uy: Math.max(0.12, Math.min(0.88, 0.5 + amp * Math.sin(angle)))
         };
       }
       if (mode === "zigzag") {
-        const cyclesX = Math.max(1, Math.round(n / 2));
-        const cyclesY = Math.max(1, Math.floor(n / 2));
-        const px = (effectiveU / Math.max(1, n)) * Math.PI * 2 * cyclesX;
-        const py = (effectiveU / Math.max(1, n)) * Math.PI * 2 * cyclesY;
+        const xSign = k % 2 === 0 ? -0.9 : 0.9;
+        const yWave = Math.sin(((k + 0.5) / safeN) * Math.PI * 2);
         return {
-          ux: Math.max(0.12, Math.min(0.88, 0.5 + amp * Math.sin(px))),
-          uy: Math.max(0.12, Math.min(0.88, 0.5 + amp * 0.72 * Math.cos(py)))
+          ux: Math.max(0.12, Math.min(0.88, 0.5 + amp * xSign)),
+          uy: Math.max(0.12, Math.min(0.88, 0.5 + amp * 0.72 * yWave))
         };
       }
-      // "wander": smooth quadrant-hopping waypoints per slide (seamless loop when zoomLoop is on)
+      // "wander": fixed quadrant-hopping anchor per slide pair (seamless loop when zoomLoop is on)
       const pattern = [
         [-0.82, -0.68],
         [0.85, 0.58],
@@ -1307,26 +1307,46 @@
         [0.82, -0.18],
         [-0.25, -0.82]
       ];
-      const wp = (idx) => {
-        const k = state.zoomLoop ? ((idx % n) + n) % n : Math.max(0, Math.min(n - 1, idx));
-        const p = pattern[k % pattern.length];
-        return {
-          ux: Math.max(0.12, Math.min(0.88, 0.5 + p[0] * amp)),
-          uy: Math.max(0.12, Math.min(0.88, 0.5 + p[1] * amp))
-        };
-      };
-      const i0 = Math.floor(effectiveU);
-      const f = effectiveU - i0;
-      const s = 0.5 - 0.5 * Math.cos(f * Math.PI);
-      const a = wp(i0);
-      const b = wp(i0 + 1);
+      const p = pattern[k % pattern.length];
       return {
-        ux: a.ux + (b.ux - a.ux) * s,
-        uy: a.uy + (b.uy - a.uy) * s
+        ux: Math.max(0.12, Math.min(0.88, 0.5 + p[0] * amp)),
+        uy: Math.max(0.12, Math.min(0.88, 0.5 + p[1] * amp))
       };
     }
 
-    function drawFeatheredZoomLayer(srcImg, W, H, fx, fy, scale, rot, alpha) {
+    // 2D similarity transform helpers: screen(p) = (tx, ty) + s * Rot(r) * p
+    function makeSimAround(ax, ay, scale, rot) {
+      const c = Math.cos(rot), sn = Math.sin(rot);
+      return {
+        tx: ax - scale * (c * ax - sn * ay),
+        ty: ay - scale * (sn * ax + c * ay),
+        s: scale,
+        r: rot
+      };
+    }
+
+    function composeSim(A, B) {
+      const c = Math.cos(A.r), sn = Math.sin(A.r);
+      return {
+        tx: A.tx + A.s * (c * B.tx - sn * B.ty),
+        ty: A.ty + A.s * (sn * B.tx + c * B.ty),
+        s: A.s * B.s,
+        r: A.r + B.r
+      };
+    }
+
+    function invertSim(M) {
+      const invS = 1 / M.s;
+      const c = Math.cos(-M.r), sn = Math.sin(-M.r);
+      return {
+        tx: -invS * (c * M.tx - sn * M.ty),
+        ty: -invS * (sn * M.tx + c * M.ty),
+        s: invS,
+        r: -M.r
+      };
+    }
+
+    function drawFeatheredZoomLayer(srcImg, W, H, M, alpha) {
       const bw = Math.min(W, 640);
       const bh = Math.max(16, Math.round(bw * (H / W)));
       if (zoomLayerBuf.width !== bw || zoomLayerBuf.height !== bh) {
@@ -1353,10 +1373,10 @@
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(fx, fy);
-      ctx.rotate(rot);
-      ctx.scale(scale, scale);
-      ctx.drawImage(zoomLayerBuf, -fx, -fy, W, H);
+      ctx.translate(M.tx, M.ty);
+      ctx.rotate(M.r);
+      ctx.scale(M.s, M.s);
+      ctx.drawImage(zoomLayerBuf, 0, 0, W, H);
       ctx.restore();
     }
 
@@ -1377,11 +1397,11 @@
       const uRaw = Math.max(0, state.zoomPos);
       const baseStep = Math.floor(uRaw);
       const frac = uRaw - baseStep;
-      const effectiveU = baseStep + (style === "beat" ? warpBeatFrac(frac) : frac);
+      const stepFrac = style === "beat" ? warpBeatFrac(frac) : frac;
 
-      const { ux, uy } = getZoomFocus(effectiveU, n);
-      const fx = ux * W;
-      const fy = uy * H;
+      const curAnchor = getStepZoomAnchor(baseStep, n);
+      const curFx = curAnchor.ux * W;
+      const curFy = curAnchor.uy * H;
 
       // Compute beat tilt & velocity for kinetic zoom blur
       let beatTilt = 0;
@@ -1401,30 +1421,69 @@
         return slides[k];
       };
 
-      // Build layer descriptors ordered outermost -> innermost (deep tunnel up to 8 nested levels)
+      const stepChildSim = (stepIdx, childRot) => {
+        const a = getStepZoomAnchor(stepIdx, n);
+        return makeSimAround(a.ux * W, a.uy * H, 1 / R, childRot);
+      };
+
+      // Build rigidly-nested layer transforms so consecutive slides never drift apart
       const layers = [];
       const minScale = 0.0015;
       const maxScale = R * 1.5;
+      const pushLayer = (k, M) => {
+        const sl = getSlide(k);
+        if (!sl) return;
+        if (M.s < minScale || M.s > maxScale) return;
+        layers.push({ sl, M, scale: M.s });
+      };
+
       if (dir === "in") {
-        for (let d = -1; d <= 8; d++) {
+        // Slide k+1 is rigidly embedded inside Slide k at getStepZoomAnchor(k, n)
+        const Mbase = makeSimAround(curFx, curFy, Math.pow(R, stepFrac), stepFrac * spinRad);
+        pushLayer(baseStep, Mbase);
+
+        // Outer parent slide (covers corners when zooming/rotating out of baseStep)
+        const Mprev = composeSim(Mbase, invertSim(stepChildSim(baseStep - 1, -spinRad)));
+        pushLayer(baseStep - 1, Mprev);
+
+        // Inner nested slides (deep tunnel up to 8 levels)
+        let Mcur = Mbase;
+        for (let d = 1; d <= 8; d++) {
           const k = baseStep + d;
-          const sl = getSlide(k);
-          if (!sl) continue;
-          const delta = effectiveU - k;
-          const scale = Math.pow(R, delta);
-          if (scale < minScale || scale > maxScale) continue;
-          layers.push({ sl, scale, rot: delta * spinRad + beatTilt, delta });
+          Mcur = composeSim(Mcur, stepChildSim(k - 1, -spinRad));
+          if (Mcur.s < minScale) break;
+          pushLayer(k, Mcur);
         }
       } else {
-        for (let d = 1; d >= -8; d--) {
+        // Slide k is rigidly embedded inside Slide k+1 at getStepZoomAnchor(k, n)
+        const Mbase = makeSimAround(curFx, curFy, Math.pow(R, -stepFrac), stepFrac * spinRad);
+        pushLayer(baseStep, Mbase);
+
+        // Outer parent slides that baseStep zooms out into
+        let Mouter = Mbase;
+        for (let d = 1; d <= 2; d++) {
           const k = baseStep + d;
-          if (k < 0) continue;
-          const sl = getSlide(k);
-          if (!sl) continue;
-          const delta = k - effectiveU;
-          const scale = Math.pow(R, delta);
-          if (scale < minScale || scale > maxScale) continue;
-          layers.push({ sl, scale, rot: -delta * spinRad + beatTilt, delta });
+          Mouter = composeSim(Mouter, invertSim(stepChildSim(k - 1, spinRad)));
+          if (Mouter.s > maxScale) break;
+          pushLayer(k, Mouter);
+        }
+
+        // Inner nested slides already zoomed out from (skip k < 0 for a clean start frame)
+        let Minner = Mbase;
+        for (let d = 1; d <= 8; d++) {
+          const k = baseStep - d;
+          if (k < 0) break;
+          Minner = composeSim(Minner, stepChildSim(k, spinRad));
+          if (Minner.s < minScale) break;
+          pushLayer(k, Minner);
+        }
+      }
+
+      // Apply camera-space beat tilt uniformly to all layers so they remain locked together
+      if (beatTilt !== 0) {
+        const tiltSim = makeSimAround(curFx, curFy, 1, beatTilt);
+        for (const layer of layers) {
+          layer.M = composeSim(tiltSim, layer.M);
         }
       }
 
@@ -1435,7 +1494,7 @@
       const rimLw = Math.max(2, 4.5 * uiScale);
 
       for (let i = 0; i < layers.length; i++) {
-        const { sl, scale, rot } = layers[i];
+        const { sl, M, scale } = layers[i];
         const srcImg = sl.fullImg || sl.img;
         const isOutermost = i === 0;
 
@@ -1448,13 +1507,13 @@
         if (isOutermost || scale >= 0.995) {
           ctx.save();
           ctx.globalAlpha = alpha;
-          ctx.translate(fx, fy);
-          ctx.rotate(rot);
-          ctx.scale(scale, scale);
-          drawImageCover(ctx, srcImg, -fx, -fy, W, H);
+          ctx.translate(M.tx, M.ty);
+          ctx.rotate(M.r);
+          ctx.scale(M.s, M.s);
+          drawImageCover(ctx, srcImg, 0, 0, W, H);
           ctx.restore();
         } else if (style === "seamless") {
-          drawFeatheredZoomLayer(srcImg, W, H, fx, fy, scale, rot, alpha);
+          drawFeatheredZoomLayer(srcImg, W, H, M, alpha);
         } else {
           // Portal or Beat nested frame with rounded corners, soft depth shadow & rim
           // Smoothly fade border & corner radius out as scale approaches 1.0 (full screen)
@@ -1463,24 +1522,24 @@
 
           ctx.save();
           ctx.globalAlpha = alpha;
-          ctx.translate(fx, fy);
-          ctx.rotate(rot);
-          ctx.scale(scale, scale);
+          ctx.translate(M.tx, M.ty);
+          ctx.rotate(M.r);
+          ctx.scale(M.s, M.s);
 
           // Soft drop shadow behind nested frame
           if (edgeFade > 0.02) {
             ctx.fillStyle = `rgba(0,0,0,${(0.34 * edgeFade).toFixed(3)})`;
-            roundRect(ctx, -fx - 14 * uiScale, -fy + 12 * uiScale, W + 28 * uiScale, H + 28 * uiScale, curCornerR + 8 * uiScale);
+            roundRect(ctx, -14 * uiScale, 12 * uiScale, W + 28 * uiScale, H + 28 * uiScale, curCornerR + 8 * uiScale);
             ctx.fill();
           }
 
           // Clipped photo
           ctx.save();
           if (curCornerR > 0.5) {
-            roundRect(ctx, -fx, -fy, W, H, curCornerR);
+            roundRect(ctx, 0, 0, W, H, curCornerR);
             ctx.clip();
           }
-          drawImageCover(ctx, srcImg, -fx, -fy, W, H);
+          drawImageCover(ctx, srcImg, 0, 0, W, H);
           ctx.restore();
 
           // Subtle luminous glass rim
@@ -1488,7 +1547,7 @@
             const rimBaseAlpha = style === "beat" ? 0.42 : 0.68;
             ctx.strokeStyle = `rgba(255,255,255,${(rimBaseAlpha * edgeFade).toFixed(3)})`;
             ctx.lineWidth = rimLw / Math.max(0.28, Math.min(1, scale));
-            roundRect(ctx, -fx, -fy, W, H, curCornerR);
+            roundRect(ctx, 0, 0, W, H, curCornerR);
             ctx.stroke();
           }
 
@@ -1502,12 +1561,13 @@
             { mult: 1 + 0.082 * blurStrength, a: 0.07 * blurStrength }
           ];
           for (const ec of echoes) {
+            const Mecho = composeSim(makeSimAround(curFx, curFy, ec.mult, 0), M);
             ctx.save();
             ctx.globalAlpha = Math.min(0.28, ec.a * alpha);
-            ctx.translate(fx, fy);
-            ctx.rotate(rot);
-            ctx.scale(scale * ec.mult, scale * ec.mult);
-            drawImageCover(ctx, srcImg, -fx, -fy, W, H);
+            ctx.translate(Mecho.tx, Mecho.ty);
+            ctx.rotate(Mecho.r);
+            ctx.scale(Mecho.s, Mecho.s);
+            drawImageCover(ctx, srcImg, 0, 0, W, H);
             ctx.restore();
           }
         }
@@ -1524,7 +1584,7 @@
       if (state.zoomAnchorMode === "fixed" && !state.isExporting && !state.isPlaying) {
         const r = 24 * uiScale;
         ctx.save();
-        ctx.translate(fx, fy);
+        ctx.translate(curFx, curFy);
         ctx.strokeStyle = "rgba(0,0,0,0.55)";
         ctx.lineWidth = 6 * uiScale;
         ctx.beginPath();
