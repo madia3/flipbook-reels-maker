@@ -709,6 +709,20 @@
           </div>
           <input type="range" id="zoomSpinRange" min="-20" max="20" step="1" value="0" />
         </div>
+        <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">효과음 (영상 저장에도 포함)</div>
+        <div class="seg" id="zoomSfxSeg" style="grid-template-columns:repeat(2,1fr);">
+          <button data-zsfx="off" style="font-size:12px;padding:8px 4px;">🔇 없음</button>
+          <button data-zsfx="whoosh" class="active" style="font-size:12px;padding:8px 4px;">💨 우쉬</button>
+          <button data-zsfx="beat" style="font-size:12px;padding:8px 4px;">🥁 비트 임팩트</button>
+          <button data-zsfx="shutter" style="font-size:12px;padding:8px 4px;">📷 셔터 클릭</button>
+        </div>
+        <div id="zoomSfxVolWrap" class="speed-bar">
+          <div class="speed-bar-head">
+            <span>효과음 볼륨</span>
+            <span class="speed-val" id="zoomSfxVolLabel">75%</span>
+          </div>
+          <input type="range" id="zoomSfxVolRange" min="10" max="100" step="5" value="75" />
+        </div>
         <label class="toggle-row">
           <span>모션 잔상 (줌 블러)</span>
           <input type="checkbox" id="zoomBlurToggle" checked />
@@ -931,6 +945,7 @@
     const savedMode = localStorage.getItem("reels_mode");
     const savedTitle = localStorage.getItem("flip_title");
     const savedZoomHold = localStorage.getItem("iz_hold");
+    const savedZoomSfxVol = localStorage.getItem("iz_sfx_vol");
     let state = {
       mode: TEMPLATES.some((t) => t.id === savedMode) ? savedMode : "flipbook",
       theme: CASES[localStorage.getItem("flip_theme")] ? localStorage.getItem("flip_theme") : "blue",
@@ -947,6 +962,10 @@
       zoomFocusY: Math.max(15, Math.min(85, Number(localStorage.getItem("iz_focus_y")) || 50)),
       zoomDrift: Math.max(10, Math.min(38, Number(localStorage.getItem("iz_drift")) || 26)),
       zoomSpin: Math.max(-20, Math.min(20, Number(localStorage.getItem("iz_spin")) || 0)),
+      zoomSfx: ["off", "whoosh", "beat", "shutter"].includes(localStorage.getItem("iz_sfx")) ? localStorage.getItem("iz_sfx") : "whoosh",
+      zoomSfxVol: savedZoomSfxVol !== null && !Number.isNaN(Number(savedZoomSfxVol))
+        ? Math.max(10, Math.min(100, Number(savedZoomSfxVol)))
+        : 75,
       zoomBlur: localStorage.getItem("iz_blur") !== "0",
       zoomLoop: localStorage.getItem("iz_loop") !== "0",
       zoomPos: 0,
@@ -1037,6 +1056,39 @@
       }, holdMs);
     }
 
+    let sfxMasterGain = null;
+    let mediaRecDest = null;
+    let noiseBuffer = null;
+
+    function ensureAudioGraph() {
+      if (!audioCtx) return null;
+      if (!sfxMasterGain) {
+        sfxMasterGain = audioCtx.createGain();
+        sfxMasterGain.gain.value = 1;
+        sfxMasterGain.connect(audioCtx.destination);
+      }
+      if (!mediaRecDest && typeof audioCtx.createMediaStreamDestination === "function") {
+        try {
+          mediaRecDest = audioCtx.createMediaStreamDestination();
+          sfxMasterGain.connect(mediaRecDest);
+        } catch (e) {}
+      }
+      return sfxMasterGain;
+    }
+
+    function getNoiseBuffer() {
+      if (!audioCtx) return null;
+      if (noiseBuffer && noiseBuffer.sampleRate === audioCtx.sampleRate) return noiseBuffer;
+      const len = Math.floor(audioCtx.sampleRate * 1.6);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      noiseBuffer = buf;
+      return buf;
+    }
+
     function initWebAudio() {
       try {
         if ("audioSession" in navigator && navigator.audioSession) {
@@ -1047,6 +1099,7 @@
       if (!AC) return;
       if (!audioCtx) audioCtx = new AC();
       if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      ensureAudioGraph();
       if (!flipBuffer && !flipAudioLoading) {
         flipAudioLoading = true;
         fetch("flip.mp3")
@@ -1063,9 +1116,10 @@
         initWebAudio();
         keepPlaybackAudioAlive(900);
         if (audioCtx && audioCtx.state === "running" && flipBuffer) {
+          const out = ensureAudioGraph() || audioCtx.destination;
           const src = audioCtx.createBufferSource();
           src.buffer = flipBuffer;
-          src.connect(audioCtx.destination);
+          src.connect(out);
           src.start(0);
           return;
         }
@@ -1073,6 +1127,161 @@
         audioIdx = (audioIdx + 1) % audioPool.length;
         a.currentTime = 0;
         a.play().catch(() => {});
+      } catch (e) {}
+    }
+
+    function playZoomWhoosh(dir, durSec, vol) {
+      if (!audioCtx || audioCtx.state !== "running") return;
+      const out = ensureAudioGraph();
+      const nb = getNoiseBuffer();
+      if (!out || !nb) return;
+      const now = audioCtx.currentTime;
+      const d = Math.max(0.22, Math.min(0.75, durSec * 0.55));
+      const gainLevel = 0.42 * vol;
+
+      // Filtered noise air sweep
+      const src = audioCtx.createBufferSource();
+      src.buffer = nb;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.Q.setValueAtTime(2.2, now);
+      if (dir === "in") {
+        filter.frequency.setValueAtTime(220, now);
+        filter.frequency.exponentialRampToValueAtTime(1650, now + d * 0.62);
+        filter.frequency.exponentialRampToValueAtTime(520, now + d);
+      } else {
+        filter.frequency.setValueAtTime(1550, now);
+        filter.frequency.exponentialRampToValueAtTime(250, now + d);
+      }
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(gainLevel, now + d * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + d);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(out);
+      src.start(now);
+      src.stop(now + d + 0.03);
+
+      // Subtle low pitch glide for cinematic weight
+      const osc = audioCtx.createOscillator();
+      osc.type = "sine";
+      const og = audioCtx.createGain();
+      if (dir === "in") {
+        osc.frequency.setValueAtTime(85, now);
+        osc.frequency.exponentialRampToValueAtTime(145, now + d);
+      } else {
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(62, now + d);
+      }
+      og.gain.setValueAtTime(0.0001, now);
+      og.gain.linearRampToValueAtTime(0.22 * vol, now + d * 0.25);
+      og.gain.exponentialRampToValueAtTime(0.0001, now + d);
+      osc.connect(og);
+      og.connect(out);
+      osc.start(now);
+      osc.stop(now + d + 0.03);
+    }
+
+    function playZoomBeat(vol) {
+      if (!audioCtx || audioCtx.state !== "running") return;
+      const out = ensureAudioGraph();
+      if (!out) return;
+      const now = audioCtx.currentTime;
+
+      // Deep 808-style bass impact
+      const sub = audioCtx.createOscillator();
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(145, now);
+      sub.frequency.exponentialRampToValueAtTime(42, now + 0.19);
+      const sg = audioCtx.createGain();
+      sg.gain.setValueAtTime(0.0001, now);
+      sg.gain.linearRampToValueAtTime(0.68 * vol, now + 0.008);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      sub.connect(sg);
+      sg.connect(out);
+      sub.start(now);
+      sub.stop(now + 0.26);
+
+      // Punchy attack transient
+      const punch = audioCtx.createOscillator();
+      punch.type = "triangle";
+      punch.frequency.setValueAtTime(280, now);
+      punch.frequency.exponentialRampToValueAtTime(75, now + 0.04);
+      const pg = audioCtx.createGain();
+      pg.gain.setValueAtTime(0.32 * vol, now);
+      pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+      punch.connect(pg);
+      pg.connect(out);
+      punch.start(now);
+      punch.stop(now + 0.06);
+    }
+
+    function playZoomShutter(vol) {
+      if (!audioCtx || audioCtx.state !== "running") return;
+      const out = ensureAudioGraph();
+      const nb = getNoiseBuffer();
+      if (!out || !nb) return;
+      const now = audioCtx.currentTime;
+
+      // Two-curtain mechanical camera shutter click
+      const clicks = [
+        { offset: 0, freq: 2400, dur: 0.026, amp: 0.42 },
+        { offset: 0.038, freq: 3400, dur: 0.022, amp: 0.30 }
+      ];
+      for (const c of clicks) {
+        const t = now + c.offset;
+        const src = audioCtx.createBufferSource();
+        src.buffer = nb;
+        const f = audioCtx.createBiquadFilter();
+        f.type = "bandpass";
+        f.frequency.setValueAtTime(c.freq, t);
+        f.Q.setValueAtTime(1.5, t);
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(c.amp * vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + c.dur);
+        src.connect(f);
+        f.connect(g);
+        g.connect(out);
+        src.start(t);
+        src.stop(t + c.dur + 0.01);
+      }
+
+      // Subtle camera body resonance
+      const body = audioCtx.createOscillator();
+      body.type = "triangle";
+      body.frequency.setValueAtTime(520, now);
+      body.frequency.exponentialRampToValueAtTime(150, now + 0.028);
+      const bg = audioCtx.createGain();
+      bg.gain.setValueAtTime(0.18 * vol, now);
+      bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      body.connect(bg);
+      bg.connect(out);
+      body.start(now);
+      body.stop(now + 0.04);
+    }
+
+    function playZoomSfx(phase, overrideType) {
+      const sfx = overrideType || state.zoomSfx;
+      if (!sfx || sfx === "off") return;
+      try {
+        initWebAudio();
+        keepPlaybackAudioAlive(1200);
+        const vol = Math.max(0.05, Math.min(1, state.zoomSfxVol / 100));
+        const fire = () => {
+          if (sfx === "whoosh" && (phase === "move" || phase === "preview")) {
+            playZoomWhoosh(state.zoomDir, state.zoomDuration / 1000, vol);
+          } else if (sfx === "beat" && (phase === "land" || phase === "preview")) {
+            playZoomBeat(vol);
+          } else if (sfx === "shutter" && (phase === "land" || phase === "preview")) {
+            playZoomShutter(vol);
+          }
+        };
+        if (audioCtx && audioCtx.state === "running") {
+          fire();
+        } else if (audioCtx && audioCtx.state === "suspended") {
+          audioCtx.resume().then(fire).catch(() => {});
+        }
       } catch (e) {}
     }
 
@@ -2266,6 +2475,7 @@
       const start = performance.now();
       state.isPlaying = true;
       playBtn.disabled = true;
+      playZoomSfx("move");
 
       function step(now) {
         const t = Math.min(1, (now - start) / dur);
@@ -2282,6 +2492,7 @@
           playBtn.disabled = false;
           state.idx = toPos % n;
           state.zoomPos = state.idx;
+          playZoomSfx("land");
           drawFrame();
           updateStripHighlight();
           setProgressUI(((state.idx + 1) / n) * 100, `${state.idx + 1} / ${n}장`);
@@ -2294,7 +2505,9 @@
     function playInfiniteZoomSequence(onComplete) {
       const n = state.slides.length;
       const totalSteps = state.zoomLoop ? n : (n - 1);
-      const totalDur = totalSteps * (state.zoomDuration + state.zoomHold);
+      const stepTotalMs = Math.max(1, state.zoomDuration + state.zoomHold);
+      const holdFrac = state.zoomHold / stepTotalMs;
+      const totalDur = totalSteps * stepTotalMs;
       state.idx = 0;
       state.nextIdx = 0;
       state.zoomPos = 0;
@@ -2302,6 +2515,8 @@
 
       const seqStart = performance.now();
       let lastHighlight = 0;
+      let lastLandStep = 0;
+      let lastMoveStep = -1;
 
       function tick(now) {
         const elapsed = now - seqStart;
@@ -2313,6 +2528,7 @@
           state.isPlaying = false;
           playBtn.disabled = false;
           if (!state.isExporting) stopBtn.disabled = true;
+          playZoomSfx("land");
           drawFrame();
           updateStripHighlight();
           setProgressUI(100, `완료 · ${n} / ${n}장 (100%)`);
@@ -2322,7 +2538,19 @@
 
         const progress = elapsed / totalDur;
         state.zoomPos = progress * totalSteps;
-        const curSlide = Math.floor(state.zoomPos) % n;
+        const curStep = Math.floor(state.zoomPos);
+        const stepFrac = state.zoomPos - curStep;
+
+        if (curStep > lastLandStep) {
+          lastLandStep = curStep;
+          playZoomSfx("land");
+        }
+        if (curStep > lastMoveStep && stepFrac >= holdFrac) {
+          lastMoveStep = curStep;
+          playZoomSfx("move");
+        }
+
+        const curSlide = curStep % n;
         if (curSlide !== lastHighlight) {
           lastHighlight = curSlide;
           state.idx = curSlide;
@@ -3865,7 +4093,7 @@
     };
 
     playBtn.onclick = () => {
-      if (state.mode === "flipbook") {
+      if (state.mode === "flipbook" || state.zoomSfx !== "off") {
         initWebAudio();
         keepPlaybackAudioAlive(15000);
       }
@@ -4088,6 +4316,45 @@
       });
     }
 
+    const zoomSfxVolWrap = document.getElementById("zoomSfxVolWrap");
+    const zoomSfxVolRange = document.getElementById("zoomSfxVolRange");
+    const zoomSfxVolLabel = document.getElementById("zoomSfxVolLabel");
+
+    function syncZoomSfxUI() {
+      const hasSfx = state.zoomSfx !== "off";
+      if (zoomSfxVolWrap) zoomSfxVolWrap.style.display = hasSfx ? "" : "none";
+      if (zoomSfxVolRange) zoomSfxVolRange.value = String(state.zoomSfxVol);
+      if (zoomSfxVolLabel) zoomSfxVolLabel.textContent = `${state.zoomSfxVol}%`;
+      document.querySelectorAll("#zoomSfxSeg button").forEach((x) => {
+        x.classList.toggle("active", x.dataset.zsfx === state.zoomSfx);
+      });
+    }
+    syncZoomSfxUI();
+
+    document.querySelectorAll("#zoomSfxSeg button").forEach((b) => {
+      b.onclick = () => {
+        state.zoomSfx = b.dataset.zsfx;
+        localStorage.setItem("iz_sfx", state.zoomSfx);
+        syncZoomSfxUI();
+        if (state.zoomSfx !== "off") {
+          playZoomSfx("preview", state.zoomSfx);
+        }
+      };
+    });
+
+    if (zoomSfxVolRange) {
+      zoomSfxVolRange.addEventListener("input", () => {
+        state.zoomSfxVol = Math.max(10, Math.min(100, Number(zoomSfxVolRange.value) || 75));
+        localStorage.setItem("iz_sfx_vol", String(state.zoomSfxVol));
+        syncZoomSfxUI();
+      });
+      zoomSfxVolRange.addEventListener("change", () => {
+        if (state.zoomSfx !== "off") {
+          playZoomSfx("preview", state.zoomSfx);
+        }
+      });
+    }
+
     if (zoomBlurToggle) {
       zoomBlurToggle.checked = state.zoomBlur;
       zoomBlurToggle.addEventListener("change", () => {
@@ -4272,12 +4539,35 @@
         statusMsg.textContent = "이 기기의 브라우저에서는 직접 영상 녹화가 지원되지 않아요. 화면 녹화를 이용하시거나 PC 브라우저에서 열어 주세요!";
         return;
       }
-      const candidates = [
-        "video/mp4;codecs=avc1",
-        "video/mp4",
-        "video/webm;codecs=vp9",
-        "video/webm"
-      ];
+      const wantAudio = state.mode === "flipbook" || state.zoomSfx !== "off";
+      if (wantAudio) {
+        initWebAudio();
+        keepPlaybackAudioAlive(60000);
+      }
+
+      const canvasStream = canvas.captureStream(state.fps);
+      const audioTracks = (wantAudio && mediaRecDest && mediaRecDest.stream)
+        ? mediaRecDest.stream.getAudioTracks()
+        : [];
+      const hasAudio = audioTracks.length > 0;
+      const stream = hasAudio
+        ? new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks])
+        : canvasStream;
+
+      const candidates = hasAudio
+        ? [
+            "video/mp4;codecs=avc1,mp4a.40.2",
+            "video/mp4",
+            "video/webm;codecs=vp9,opus",
+            "video/webm;codecs=vp8,opus",
+            "video/webm"
+          ]
+        : [
+            "video/mp4;codecs=avc1",
+            "video/mp4",
+            "video/webm;codecs=vp9",
+            "video/webm"
+          ];
       const mimeType = candidates.find(m => MediaRecorder.isTypeSupported(m)) || "";
       const ext = mimeType.includes("mp4") ? "mp4" : "webm";
 
@@ -4290,8 +4580,12 @@
       const pixelRatio = (canvas.width * canvas.height) / (1080 * 1920);
       const fpsFactor = Math.max(0.65, Math.min(1.45, Math.pow(state.fps / 30, 0.55)));
       const bps = Math.round(Math.max(2200000, Math.min(36000000, 8000000 * pixelRatio * fpsFactor)));
-      const stream = canvas.captureStream(state.fps);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(stream);
+      let recorder;
+      try {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(stream);
+      } catch (e) {
+        recorder = mimeType ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(canvasStream);
+      }
       activeRecorder = recorder;
       const chunks = [];
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
