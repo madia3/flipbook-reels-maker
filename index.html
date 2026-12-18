@@ -591,6 +591,16 @@
           <button data-zspeed="1400" class="active" style="padding:7px 4px;font-size:12px;">리듬 1.4초</button>
           <button data-zspeed="2400" style="padding:7px 4px;font-size:12px;">시네마틱 2.4초</button>
         </div>
+        <div class="speed-bar-head" style="margin-top:10px;">
+          <span>꽉 찬 화면 멈춤</span>
+          <span class="speed-val" id="zoomHoldLabel">0.40초 · 짧게</span>
+        </div>
+        <input type="range" id="zoomHoldRange" min="0" max="1500" step="50" value="400" />
+        <div class="seg" id="zoomHoldSeg" style="margin-top:4px;">
+          <button data-zhold="0" style="padding:7px 4px;font-size:12px;">없음 0초</button>
+          <button data-zhold="400" class="active" style="padding:7px 4px;font-size:12px;">짧게 0.4초</button>
+          <button data-zhold="800" style="padding:7px 4px;font-size:12px;">여유 0.8초</button>
+        </div>
       </div>
 
       <div class="stage-actions">
@@ -920,11 +930,15 @@
 
     const savedMode = localStorage.getItem("reels_mode");
     const savedTitle = localStorage.getItem("flip_title");
+    const savedZoomHold = localStorage.getItem("iz_hold");
     let state = {
       mode: TEMPLATES.some((t) => t.id === savedMode) ? savedMode : "flipbook",
       theme: CASES[localStorage.getItem("flip_theme")] ? localStorage.getItem("flip_theme") : "blue",
       speed: Number(localStorage.getItem("flip_speed")) || 260,
       zoomDuration: Number(localStorage.getItem("iz_duration")) || 1400,
+      zoomHold: savedZoomHold !== null && !Number.isNaN(Number(savedZoomHold))
+        ? Math.max(0, Math.min(1500, Number(savedZoomHold)))
+        : 400,
       zoomDir: localStorage.getItem("iz_dir") === "in" ? "in" : "out",
       zoomStyle: ["portal", "seamless", "beat"].includes(localStorage.getItem("iz_style")) ? localStorage.getItem("iz_style") : "beat",
       zoomRatio: Math.max(1.4, Math.min(12.0, Number(localStorage.getItem("iz_ratio")) || 3.2)),
@@ -1266,10 +1280,7 @@
     function warpBeatFrac(t) {
       if (t <= 0) return 0;
       if (t >= 1) return 1;
-      if (t < 0.32) return t * 0.16;
-      const x = (t - 0.32) / 0.68;
-      const eased = x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2;
-      return 0.0512 + 0.9488 * eased;
+      return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
     }
 
     function getStepZoomAnchor(stepIdx, n) {
@@ -1397,7 +1408,21 @@
       const uRaw = Math.max(0, state.zoomPos);
       const baseStep = Math.floor(uRaw);
       const frac = uRaw - baseStep;
-      const stepFrac = style === "beat" ? warpBeatFrac(frac) : frac;
+      const stepTotalMs = Math.max(1, state.zoomDuration + state.zoomHold);
+      const holdFrac = state.zoomHold / stepTotalMs;
+      const isHolding = holdFrac > 0.0001 && frac <= holdFrac;
+      const moveT = isHolding ? 0 : Math.max(0, Math.min(1, (frac - holdFrac) / Math.max(0.0001, 1 - holdFrac)));
+
+      let stepFrac;
+      if (isHolding) {
+        stepFrac = 0;
+      } else if (style === "beat") {
+        stepFrac = warpBeatFrac(moveT);
+      } else if (holdFrac > 0.0001) {
+        stepFrac = 0.5 - 0.5 * Math.cos(moveT * Math.PI);
+      } else {
+        stepFrac = moveT;
+      }
 
       const curAnchor = getStepZoomAnchor(baseStep, n);
       const curFx = curAnchor.ux * W;
@@ -1406,13 +1431,15 @@
       // Compute beat tilt & velocity for kinetic zoom blur
       let beatTilt = 0;
       let blurStrength = 0;
-      if (style === "beat" && frac > 0.001 && frac < 0.999) {
-        const sign = baseStep % 2 === 0 ? 1 : -1;
-        const whip = frac > 0.32 ? Math.sin(((frac - 0.32) / 0.68) * Math.PI) : 0;
-        beatTilt = whip * 0.048 * sign;
-        blurStrength = whip * 1.35;
-      } else if (state.isPlaying) {
-        blurStrength = 0.55;
+      if (!isHolding && moveT > 0.001 && moveT < 0.999) {
+        if (style === "beat") {
+          const sign = baseStep % 2 === 0 ? 1 : -1;
+          const whip = Math.sin(moveT * Math.PI);
+          beatTilt = whip * 0.048 * sign;
+          blurStrength = whip * 1.35;
+        } else if (state.isPlaying) {
+          blurStrength = holdFrac > 0.0001 ? Math.sin(moveT * Math.PI) * 0.72 : 0.55;
+        }
       }
 
       const getSlide = (k) => {
@@ -2233,6 +2260,8 @@
       if (n < 2) { onDone && onDone(); return; }
       const fromPos = state.idx;
       const toPos = fromPos + 1;
+      const stepTotalMs = Math.max(1, state.zoomDuration + state.zoomHold);
+      const holdFrac = state.zoomHold / stepTotalMs;
       const dur = Math.min(1600, Math.max(450, Math.round(state.zoomDuration * 0.75)));
       const start = performance.now();
       state.isPlaying = true;
@@ -2240,8 +2269,10 @@
 
       function step(now) {
         const t = Math.min(1, (now - start) / dur);
-        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        state.zoomPos = fromPos + eased;
+        const moveFrac = (state.zoomStyle === "beat" || state.zoomHold > 0)
+          ? t
+          : (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+        state.zoomPos = fromPos + holdFrac + (1 - holdFrac) * moveFrac;
         drawFrame();
         if (t < 1) {
           playRafId = requestAnimationFrame(step);
@@ -2263,7 +2294,7 @@
     function playInfiniteZoomSequence(onComplete) {
       const n = state.slides.length;
       const totalSteps = state.zoomLoop ? n : (n - 1);
-      const totalDur = totalSteps * state.zoomDuration;
+      const totalDur = totalSteps * (state.zoomDuration + state.zoomHold);
       state.idx = 0;
       state.nextIdx = 0;
       state.zoomPos = 0;
@@ -2393,7 +2424,7 @@
 
     function getExportEndHoldMs() {
       if (state.mode === "infinite-zoom") {
-        return state.zoomLoop ? 0 : 600;
+        return state.zoomLoop ? 0 : Math.max(600, state.zoomHold);
       }
       return EXPORT_END_HOLD_MS;
     }
@@ -2408,7 +2439,7 @@
       let exactMs;
       if (state.mode === "infinite-zoom") {
         const totalSteps = state.zoomLoop ? n : (n - 1);
-        exactMs = totalSteps * state.zoomDuration + getExportEndHoldMs();
+        exactMs = totalSteps * (state.zoomDuration + state.zoomHold) + getExportEndHoldMs();
       } else {
         exactMs = buildFlipTimeline(n - 1, state.speed).totalDur + EXPORT_END_HOLD_MS;
       }
@@ -3895,6 +3926,8 @@
     // Infinite Zoom controls
     const zoomSpeedRange = document.getElementById("zoomSpeedRange");
     const zoomSpeedLabel = document.getElementById("zoomSpeedLabel");
+    const zoomHoldRange = document.getElementById("zoomHoldRange");
+    const zoomHoldLabel = document.getElementById("zoomHoldLabel");
     const zoomRatioRange = document.getElementById("zoomRatioRange");
     const zoomRatioLabel = document.getElementById("zoomRatioLabel");
     const zoomSpinRange = document.getElementById("zoomSpinRange");
@@ -3922,6 +3955,28 @@
       b.onclick = () => updateZoomSpeedUI(b.dataset.zspeed);
     });
     updateZoomSpeedUI(state.zoomDuration);
+
+    function updateZoomHoldUI(ms) {
+      const parsed = Number(ms);
+      state.zoomHold = Number.isNaN(parsed) ? 400 : Math.max(0, Math.min(1500, parsed));
+      localStorage.setItem("iz_hold", String(state.zoomHold));
+      if (zoomHoldRange) zoomHoldRange.value = String(state.zoomHold);
+      const sec = (state.zoomHold / 1000).toFixed(2);
+      const tag = state.zoomHold === 0 ? "연속 줌" : state.zoomHold <= 450 ? "짧게" : state.zoomHold <= 900 ? "여유" : "길게";
+      if (zoomHoldLabel) zoomHoldLabel.textContent = `${sec}초 · ${tag}`;
+      document.querySelectorAll("#zoomHoldSeg button").forEach((x) => {
+        x.classList.toggle("active", Number(x.dataset.zhold) === state.zoomHold);
+      });
+      updateDurationEstimate();
+    }
+
+    if (zoomHoldRange) {
+      zoomHoldRange.addEventListener("input", () => updateZoomHoldUI(zoomHoldRange.value));
+    }
+    document.querySelectorAll("#zoomHoldSeg button").forEach((b) => {
+      b.onclick = () => updateZoomHoldUI(b.dataset.zhold);
+    });
+    updateZoomHoldUI(state.zoomHold);
 
     document.querySelectorAll("#zoomDirSeg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.zdir === state.zoomDir);
