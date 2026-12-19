@@ -987,6 +987,7 @@
     </div>
   </div>
 
+  <script src="mp4-muxer.min.js"></script>
   <script>
     const canvas = document.getElementById("stage");
     const ctx = canvas.getContext("2d", { alpha: false });
@@ -2731,6 +2732,11 @@
       stopBtn.disabled = true;
       drawFrame();
       updateStripHighlight();
+      if (state.isExporting && !activeRecorder) {
+        exportCancelRequested = true;
+        statusMsg.textContent = "영상 생성을 중단하는 중이에요...";
+        return;
+      }
       if (activeRecorder && activeRecorder.state === "recording") {
         startExportEncodeProgress("2/2 단계 · 녹화 중단 후 영상 인코딩 및 저장 중...");
         activeRecorder.stop();
@@ -5323,13 +5329,539 @@
 
     applyOutputSettings(false);
 
-    // Video export via MediaRecorder
-    exportBtn.onclick = async () => {
-      if (state.isExporting || state.isPlaying || isLoadingPhotos) return;
-      if (state.slides.length < 2) {
-        statusMsg.textContent = "사진이 최소 2장은 있어야 영상을 저장할 수 있어요.";
+    // Offline SFX synthesis onto an OfflineAudioContext for WebCodecs MP4 export
+    function createPinkNoiseBufferForCtx(targetCtx) {
+      const len = Math.floor(targetCtx.sampleRate * 2.0);
+      const buf = targetCtx.createBuffer(1, len, targetCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        b6 = w * 0.115926;
+      }
+      return buf;
+    }
+
+    function scheduleOfflineSfx(oCtx, nb, flipBuf, ev, vol) {
+      const t = Math.max(0, ev.timeSec);
+      const out = oCtx.destination;
+      if (ev.type === "flip-classic" && flipBuf) {
+        const src = oCtx.createBufferSource();
+        src.buffer = flipBuf;
+        src.playbackRate.value = 0.96 + Math.random() * 0.08;
+        const g = oCtx.createGain();
+        g.gain.value = vol;
+        src.connect(g);
+        g.connect(out);
+        src.start(t);
         return;
       }
+      if (ev.type === "flip-paper") {
+        const jitter = 0.92 + Math.random() * 0.16;
+        const startOff = Math.random() * 1.2;
+        const src1 = oCtx.createBufferSource();
+        src1.buffer = nb;
+        const hp = oCtx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.setValueAtTime(950 * jitter, t);
+        const lp = oCtx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(4200 * jitter, t);
+        const g1 = oCtx.createGain();
+        g1.gain.setValueAtTime(0.0001, t);
+        g1.gain.linearRampToValueAtTime(0.55 * vol, t + 0.004);
+        g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+        src1.connect(hp); hp.connect(lp); lp.connect(g1); g1.connect(out);
+        src1.start(t, startOff, 0.04);
+
+        const src2 = oCtx.createBufferSource();
+        src2.buffer = nb;
+        const bp = oCtx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(480 * jitter, t + 0.011);
+        bp.Q.setValueAtTime(0.85, t + 0.011);
+        const g2 = oCtx.createGain();
+        g2.gain.setValueAtTime(0.0001, t + 0.011);
+        g2.gain.linearRampToValueAtTime(0.42 * vol, t + 0.015);
+        g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.048);
+        src2.connect(bp); bp.connect(g2); g2.connect(out);
+        src2.start(t + 0.011, (startOff + 0.3) % 1.4, 0.05);
+        return;
+      }
+      if (ev.type === "flip-tick") {
+        const alt = (ev.index % 2 === 0) ? 1.03 : 0.95;
+        const startOff = Math.random() * 1.2;
+        const src1 = oCtx.createBufferSource();
+        src1.buffer = nb;
+        const bp1 = oCtx.createBiquadFilter();
+        bp1.type = "bandpass";
+        bp1.frequency.setValueAtTime(2700 * alt, t);
+        bp1.Q.setValueAtTime(3.2, t);
+        const g1 = oCtx.createGain();
+        g1.gain.setValueAtTime(0.72 * vol, t);
+        g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.009);
+        src1.connect(bp1); bp1.connect(g1); g1.connect(out);
+        src1.start(t, startOff, 0.015);
+
+        const src2 = oCtx.createBufferSource();
+        src2.buffer = nb;
+        const bp2 = oCtx.createBiquadFilter();
+        bp2.type = "bandpass";
+        bp2.frequency.setValueAtTime(920 * alt, t);
+        bp2.Q.setValueAtTime(4.2, t);
+        const g2 = oCtx.createGain();
+        g2.gain.setValueAtTime(0.45 * vol, t);
+        g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.018);
+        src2.connect(bp2); bp2.connect(g2); g2.connect(out);
+        src2.start(t, (startOff + 0.4) % 1.4, 0.025);
+        return;
+      }
+      if (ev.type === "zoom-whoosh") {
+        const d = Math.max(0.28, Math.min(0.95, (ev.durSec || 1.4) * 0.72));
+        const peakT = d * 0.5;
+        const src = oCtx.createBufferSource();
+        src.buffer = nb;
+        const lp = oCtx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.Q.setValueAtTime(1.1, t);
+        if (ev.dir === "in") {
+          lp.frequency.setValueAtTime(160, t);
+          lp.frequency.exponentialRampToValueAtTime(1150, t + peakT);
+          lp.frequency.exponentialRampToValueAtTime(240, t + d);
+        } else {
+          lp.frequency.setValueAtTime(980, t);
+          lp.frequency.exponentialRampToValueAtTime(520, t + peakT);
+          lp.frequency.exponentialRampToValueAtTime(150, t + d);
+        }
+        const hp = oCtx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.setValueAtTime(75, t);
+        const g = oCtx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.58 * vol, t + peakT);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+        src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(out);
+        src.start(t, Math.random() * 0.8, d + 0.04);
+        return;
+      }
+      if (ev.type === "zoom-beat") {
+        const sub = oCtx.createOscillator();
+        sub.type = "sine";
+        sub.frequency.setValueAtTime(102, t);
+        sub.frequency.exponentialRampToValueAtTime(44, t + 0.11);
+        const lp = oCtx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(210, t);
+        const sg = oCtx.createGain();
+        sg.gain.setValueAtTime(0.0001, t);
+        sg.gain.linearRampToValueAtTime(0.62 * vol, t + 0.005);
+        sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+        sub.connect(lp); lp.connect(sg); sg.connect(out);
+        sub.start(t); sub.stop(t + 0.19);
+
+        const src = oCtx.createBufferSource();
+        src.buffer = nb;
+        const bp = oCtx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(680, t);
+        bp.Q.setValueAtTime(1.1, t);
+        const ng = oCtx.createGain();
+        ng.gain.setValueAtTime(0.28 * vol, t);
+        ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.016);
+        src.connect(bp); bp.connect(ng); ng.connect(out);
+        src.start(t, Math.random() * 1.2, 0.025);
+        return;
+      }
+      if (ev.type === "zoom-shutter") {
+        const startOff = Math.random() * 1.2;
+        const parts = [
+          { offset: 0, freq: 1850, q: 1.8, dur: 0.015, amp: 0.56 },
+          { offset: 0.002, freq: 340, q: 1.0, dur: 0.022, amp: 0.34 },
+          { offset: 0.032, freq: 3000, q: 2.1, dur: 0.013, amp: 0.42 }
+        ];
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i];
+          const pt = t + p.offset;
+          const src = oCtx.createBufferSource();
+          src.buffer = nb;
+          const f = oCtx.createBiquadFilter();
+          f.type = "bandpass";
+          f.frequency.setValueAtTime(p.freq, pt);
+          f.Q.setValueAtTime(p.q, pt);
+          const g = oCtx.createGain();
+          g.gain.setValueAtTime(p.amp * vol, pt);
+          g.gain.exponentialRampToValueAtTime(0.0001, pt + p.dur);
+          src.connect(f); f.connect(g); g.connect(out);
+          src.start(pt, (startOff + i * 0.25) % 1.4, p.dur + 0.01);
+        }
+      }
+    }
+
+    async function pickWebCodecsVideoConfig(width, height, fps, bitrate) {
+      if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined" || typeof Mp4Muxer === "undefined") {
+        return null;
+      }
+      const encW = width & ~1;
+      const encH = height & ~1;
+      const codecs = ["avc1.640033", "avc1.64002a", "avc1.4d002a", "avc1.42002a"];
+      for (const codec of codecs) {
+        const cfg = {
+          codec,
+          width: encW,
+          height: encH,
+          bitrate,
+          framerate: fps,
+          avc: { format: "avc" }
+        };
+        try {
+          const sup = await VideoEncoder.isConfigSupported(cfg);
+          if (sup && sup.supported) return sup.config || cfg;
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    async function pickWebCodecsAudioConfig() {
+      if (typeof AudioEncoder === "undefined" || typeof AudioData === "undefined" || typeof OfflineAudioContext === "undefined") {
+        return null;
+      }
+      const candidates = [
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 } },
+        { muxCodec: "opus", config: { codec: "opus", sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 } }
+      ];
+      for (const item of candidates) {
+        try {
+          const sup = await AudioEncoder.isConfigSupported(item.config);
+          if (sup && sup.supported) return { muxCodec: item.muxCodec, config: sup.config || item.config };
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    let exportCancelRequested = false;
+
+    async function exportWithWebCodecs() {
+      // Fall back to MediaRecorder when live background video is active (seeking <video> offline is flaky)
+      if (bgMode === "video" && bgVideo.readyState >= 2) return false;
+
+      const wantAudio = state.mode === "flipbook" ? state.flipSfx !== "off" : state.zoomSfx !== "off";
+      const pixelRatio = (canvas.width * canvas.height) / (1080 * 1920);
+      const fpsFactor = Math.max(0.7, Math.min(1.5, Math.pow(state.fps / 30, 0.55)));
+      const bps = Math.round(Math.max(6000000, Math.min(48000000, 18000000 * pixelRatio * fpsFactor)));
+
+      const vConfig = await pickWebCodecsVideoConfig(canvas.width, canvas.height, state.fps, bps);
+      if (!vConfig) return false;
+
+      let aChoice = null;
+      if (wantAudio) {
+        aChoice = await pickWebCodecsAudioConfig();
+        // If user enabled sound effects but browser lacks WebCodecs AudioEncoder, fall back to MediaRecorder so audio isn't lost
+        if (!aChoice) return false;
+      }
+
+      const n = state.slides.length;
+      const isZoom = state.mode === "infinite-zoom";
+      const fps = state.fps;
+      const frameDurUs = Math.round(1000000 / fps);
+
+      // Build deterministic timeline + exact SFX event schedule
+      let totalDurMs = 0;
+      let flipData = null;
+      let zoomTotalSteps = 0;
+      let zoomStepMs = 0;
+      let zoomHoldFrac = 0;
+      const sfxEvents = [];
+
+      if (isZoom) {
+        zoomTotalSteps = state.zoomLoop ? n : (n - 1);
+        zoomStepMs = Math.max(1, state.zoomDuration + state.zoomHold);
+        zoomHoldFrac = state.zoomHold / zoomStepMs;
+        const animDurMs = zoomTotalSteps * zoomStepMs;
+        totalDurMs = animDurMs + getExportEndHoldMs();
+        if (wantAudio) {
+          for (let s = 0; s < zoomTotalSteps; s++) {
+            const stepStartSec = (s * zoomStepMs) / 1000;
+            if (state.zoomSfx === "whoosh") {
+              sfxEvents.push({ type: "zoom-whoosh", timeSec: stepStartSec + state.zoomHold / 1000, durSec: state.zoomDuration / 1000, dir: state.zoomDir });
+            } else if (state.zoomSfx === "beat") {
+              sfxEvents.push({ type: "zoom-beat", timeSec: ((s + 1) * zoomStepMs) / 1000 });
+            } else if (state.zoomSfx === "shutter") {
+              sfxEvents.push({ type: "zoom-shutter", timeSec: ((s + 1) * zoomStepMs) / 1000 });
+            }
+          }
+        }
+      } else {
+        flipData = buildFlipTimeline(n - 1, state.speed);
+        totalDurMs = flipData.totalDur + EXPORT_END_HOLD_MS;
+        if (wantAudio) {
+          const evType = state.flipSfx === "paper" ? "flip-paper" : state.flipSfx === "tick" ? "flip-tick" : "flip-classic";
+          for (let i = 0; i < flipData.steps.length; i++) {
+            sfxEvents.push({ type: evType, timeSec: flipData.steps[i].start / 1000, index: i });
+          }
+        }
+      }
+
+      const totalFrames = Math.max(1, Math.ceil((totalDurMs / 1000) * fps));
+
+      exportCancelRequested = false;
+      state.isExporting = true;
+      exportBtn.disabled = true;
+      playBtn.disabled = true;
+      stopBtn.disabled = false;
+      recPill.classList.add("on");
+      downloadLink.classList.remove("show");
+      if (exportNotice) {
+        exportNotice.textContent = `⚡ 고화질 WebCodecs 엔진으로 ${vConfig.width}×${vConfig.height} · ${fps}fps 영상을 1프레임씩 정밀 렌더링·인코딩해요. 완료될 때까지 창을 닫지 말아 주세요.`;
+      }
+      setExportProgressUI(0, "1/2 단계 · 고화질 프레임 인코딩 준비 중...", false);
+      statusMsg.textContent = "고화질 WebCodecs 엔진으로 프레임 단위 렌더링을 시작해요...";
+
+      const target = new Mp4Muxer.ArrayBufferTarget();
+      const muxerOpts = {
+        target,
+        video: { codec: "avc", width: vConfig.width, height: vConfig.height },
+        fastStart: "in-memory"
+      };
+      if (aChoice) {
+        muxerOpts.audio = {
+          codec: aChoice.muxCodec,
+          numberOfChannels: aChoice.config.numberOfChannels,
+          sampleRate: aChoice.config.sampleRate
+        };
+      }
+      const muxer = new Mp4Muxer.Muxer(muxerOpts);
+
+      let encoderError = null;
+      const videoEncoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: (e) => { encoderError = e; }
+      });
+      videoEncoder.configure(vConfig);
+
+      const savedIdx = state.idx;
+      const savedNextIdx = state.nextIdx;
+      const savedZoomPos = state.zoomPos;
+      const savedFlipProgress = state.flipProgress;
+      const savedLeverAngle = state.leverAngle;
+
+      try {
+        const preloadKind = isZoom ? "full" : "card";
+        await preloadSlideWindow(state.slides, 0, Math.min(10, n), preloadKind);
+
+        let curStepPtr = 0;
+        let lastUiYield = performance.now();
+
+        for (let f = 0; f < totalFrames; f++) {
+          if (exportCancelRequested || encoderError) break;
+
+          const tMs = (f / fps) * 1000;
+
+          if (isZoom) {
+            const animDurMs = zoomTotalSteps * zoomStepMs;
+            if (tMs >= animDurMs) {
+              state.idx = state.zoomLoop ? 0 : (n - 1);
+              state.nextIdx = state.idx;
+              state.zoomPos = state.idx;
+            } else {
+              state.zoomPos = (tMs / animDurMs) * zoomTotalSteps;
+              state.idx = Math.floor(state.zoomPos) % n;
+              state.nextIdx = state.idx;
+            }
+            const baseStep = Math.floor(state.zoomPos);
+            const neededIndices = state.zoomDir === "in"
+              ? [baseStep - 1, baseStep, baseStep + 1, baseStep + 2, baseStep + 3]
+              : [baseStep + 1, baseStep, baseStep - 1, baseStep - 2];
+            for (const k of neededIndices) {
+              const idx = state.zoomLoop ? ((k % n) + n) % n : k;
+              if (idx < 0 || idx >= n) continue;
+              const sl = state.slides[idx];
+              if (sl && !sl.isSample && !sl.fullImg) {
+                await ensureSlideDecoded(sl, "full");
+              }
+            }
+            prefetchSlidesAround(state.idx);
+          } else {
+            const { steps, totalDur } = flipData;
+            if (tMs >= totalDur) {
+              state.idx = n - 1;
+              state.nextIdx = n - 1;
+              state.flipProgress = 0;
+            } else {
+              while (curStepPtr < steps.length - 1 && tMs >= steps[curStepPtr].end) {
+                curStepPtr++;
+              }
+              const st = steps[curStepPtr];
+              const baseIdx = curStepPtr;
+              const targetIdx = curStepPtr + 1;
+              if (tMs < st.flipEnd) {
+                state.idx = baseIdx;
+                state.nextIdx = targetIdx;
+                state.flipProgress = (tMs - st.start) / st.flipDur;
+              } else {
+                state.idx = targetIdx;
+                state.nextIdx = targetIdx;
+                state.flipProgress = 0;
+              }
+              state.leverAngle = (tMs / 1000) * 10.5;
+            }
+            // Guarantee both active cards are 100% full-res decoded before drawing this frame
+            const currSl = state.slides[state.idx % n];
+            const nextSl = state.slides[state.nextIdx % n];
+            if (currSl && !currSl.isSample && !currSl.img) await ensureSlideDecoded(currSl, "card");
+            if (nextSl && !nextSl.isSample && !nextSl.img) await ensureSlideDecoded(nextSl, "card");
+            prefetchSlidesAround(state.nextIdx);
+          }
+
+          drawFrame();
+
+          const vf = new VideoFrame(canvas, {
+            timestamp: f * frameDurUs,
+            duration: frameDurUs
+          });
+          const isKeyFrame = f === 0 || (f % (fps * 2) === 0);
+          videoEncoder.encode(vf, { keyFrame: isKeyFrame });
+          vf.close();
+
+          while (videoEncoder.encodeQueueSize > 8 && !exportCancelRequested && !encoderError) {
+            await new Promise((r) => setTimeout(r, 8));
+          }
+
+          const now = performance.now();
+          if (f === 0 || f === totalFrames - 1 || now - lastUiYield > 65) {
+            lastUiYield = now;
+            const recPct = ((f + 1) / totalFrames) * 88;
+            setExportProgressUI(recPct, `1/2 단계 · 고화질 프레임 인코딩 중 (${f + 1} / ${totalFrames}프레임)`, false);
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+
+        if (exportCancelRequested) {
+          try { videoEncoder.close(); } catch (e) {}
+          state.isExporting = false;
+          exportBtn.disabled = false;
+          playBtn.disabled = false;
+          stopBtn.disabled = true;
+          recPill.classList.remove("on");
+          state.idx = savedIdx;
+          state.nextIdx = savedNextIdx;
+          state.zoomPos = savedZoomPos;
+          state.flipProgress = savedFlipProgress;
+          state.leverAngle = savedLeverAngle;
+          drawFrame();
+          setProgressUI(0, "중단됨 · 0%");
+          if (exportStatusBox) exportStatusBox.classList.remove("show");
+          statusMsg.textContent = "영상 생성을 중단했어요.";
+          return true;
+        }
+
+        if (encoderError) throw encoderError;
+
+        setExportProgressUI(90, "2/2 단계 · 비디오 스트림 마무리 중...", false);
+        await videoEncoder.flush();
+        videoEncoder.close();
+
+        // Render and encode exact offline audio track if enabled
+        if (aChoice && sfxEvents.length > 0) {
+          setExportProgressUI(93, "2/2 단계 · 효과음 오디오 합성 및 인코딩 중...", false);
+          await new Promise((r) => setTimeout(r, 0));
+
+          const sr = aChoice.config.sampleRate;
+          const totalSamples = Math.max(sr, Math.ceil((totalDurMs / 1000 + 0.35) * sr));
+          const oCtx = new OfflineAudioContext(1, totalSamples, sr);
+          const nb = createPinkNoiseBufferForCtx(oCtx);
+
+          let offlineFlipBuf = null;
+          if (!isZoom && state.flipSfx === "classic") {
+            try {
+              const resp = await fetch("flip.mp3");
+              const arr = await resp.arrayBuffer();
+              offlineFlipBuf = await oCtx.decodeAudioData(arr);
+            } catch (e) {}
+          }
+
+          const vol = Math.max(0.05, Math.min(1, (isZoom ? state.zoomSfxVol : state.flipSfxVol) / 100));
+          for (const ev of sfxEvents) {
+            scheduleOfflineSfx(oCtx, nb, offlineFlipBuf, ev, vol);
+          }
+
+          const renderedBuf = await oCtx.startRendering();
+          const pcm = renderedBuf.getChannelData(0);
+
+          let audioErr = null;
+          const audioEncoder = new AudioEncoder({
+            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+            error: (e) => { audioErr = e; }
+          });
+          audioEncoder.configure(aChoice.config);
+
+          const chunkSize = 4096;
+          for (let offset = 0; offset < pcm.length; offset += chunkSize) {
+            if (audioErr) break;
+            const len = Math.min(chunkSize, pcm.length - offset);
+            const slice = pcm.subarray(offset, offset + len);
+            const ad = new AudioData({
+              format: "f32",
+              sampleRate: sr,
+              numberOfFrames: len,
+              numberOfChannels: 1,
+              timestamp: Math.round((offset / sr) * 1000000),
+              data: slice
+            });
+            audioEncoder.encode(ad);
+            ad.close();
+          }
+          await audioEncoder.flush();
+          audioEncoder.close();
+          if (audioErr) throw audioErr;
+        }
+
+        setExportProgressUI(98, "2/2 단계 · MP4 파일 저장 준비 중...", false);
+        muxer.finalize();
+
+        const blob = new Blob([target.buffer], { type: "video/mp4" });
+        const url = URL.createObjectURL(blob);
+        downloadLink.href = url;
+        const prefix = isZoom ? "infinite-zoom" : "flipbook";
+        downloadLink.download = `${prefix}-${Date.now()}.mp4`;
+        downloadLink.classList.add("show");
+        downloadLink.click();
+
+        state.isExporting = false;
+        exportBtn.disabled = false;
+        playBtn.disabled = false;
+        stopBtn.disabled = true;
+        recPill.classList.remove("on");
+        const sizeMb = (blob.size / 1024 / 1024).toFixed(2);
+        setExportProgressUI(100, `완료 · 고화질 MP4 저장됨 (${sizeMb} MB)`, true);
+        statusMsg.textContent = `완성됐어요! (WebCodecs 고화질 MP4, ${sizeMb} MB)`;
+        return true;
+      } catch (err) {
+        try { videoEncoder.close(); } catch (e) {}
+        state.isExporting = false;
+        exportBtn.disabled = false;
+        playBtn.disabled = false;
+        stopBtn.disabled = true;
+        recPill.classList.remove("on");
+        state.idx = savedIdx;
+        state.nextIdx = savedNextIdx;
+        state.zoomPos = savedZoomPos;
+        state.flipProgress = savedFlipProgress;
+        state.leverAngle = savedLeverAngle;
+        drawFrame();
+        console.warn("WebCodecs export failed, falling back to MediaRecorder:", err);
+        return false;
+      }
+    }
+
+    // Fallback video export via MediaRecorder
+    async function exportWithMediaRecorder() {
       if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
         statusMsg.textContent = "이 기기의 브라우저에서는 직접 영상 녹화가 지원되지 않아요. 화면 녹화를 이용하시거나 PC 브라우저에서 열어 주세요!";
         return;
@@ -5441,6 +5973,19 @@
           }, holdMs);
         }
       });
+    }
+
+    // Export button: try WebCodecs offline MP4 first, fall back to MediaRecorder automatically
+    exportBtn.onclick = async () => {
+      if (state.isExporting || state.isPlaying || isLoadingPhotos) return;
+      if (state.slides.length < 2) {
+        statusMsg.textContent = "사진이 최소 2장은 있어야 영상을 저장할 수 있어요.";
+        return;
+      }
+      const handledByWebCodecs = await exportWithWebCodecs();
+      if (!handledByWebCodecs) {
+        await exportWithMediaRecorder();
+      }
     };
 
     Object.values(CASES).forEach((c) => {
