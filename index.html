@@ -5865,10 +5865,23 @@
           let audioErr = null;
           let audioChunksAdded = 0;
           const fallbackDesc = buildAacAudioSpecificConfig(sr, numCh);
+          const defaultAacFrameUs = Math.round((1024 / sr) * 1000000);
           const audioEncoder = new AudioEncoder({
             output: (chunk, meta) => {
               let outMeta = meta;
-              if (audioChunksAdded === 0 && (!meta || !meta.decoderConfig || !meta.decoderConfig.description)) {
+              if (audioChunksAdded === 0) {
+                const origDesc = meta && meta.decoderConfig && meta.decoderConfig.description;
+                let descBytes = null;
+                if (origDesc) {
+                  descBytes = origDesc instanceof ArrayBuffer
+                    ? new Uint8Array(origDesc)
+                    : new Uint8Array(origDesc.buffer, origDesc.byteOffset || 0, origDesc.byteLength);
+                }
+                // Safari WebKit emits a full ES_Descriptor (30+ bytes) instead of 2-byte AudioSpecificConfig,
+                // which causes double-wrapped esds in mp4-muxer and makes iOS Photos treat the MP4 as audio-less.
+                const cleanDesc = (descBytes && descBytes.byteLength >= 2 && descBytes.byteLength <= 5)
+                  ? descBytes
+                  : fallbackDesc;
                 outMeta = {
                   ...(meta || {}),
                   decoderConfig: {
@@ -5876,12 +5889,22 @@
                     codec: aChoice.config.codec,
                     sampleRate: sr,
                     numberOfChannels: numCh,
-                    description: fallbackDesc
+                    description: cleanDesc
                   }
                 };
               }
+              const raw = new Uint8Array(chunk.byteLength);
+              chunk.copyTo(raw);
+              let payload = raw;
+              // Strip 7-byte (or 9-byte with CRC) ADTS header if WebKit emitted ADTS frames
+              if (raw.byteLength > 7 && raw[0] === 0xff && (raw[1] & 0xf0) === 0xf0) {
+                const headerLen = (raw[1] & 0x01) === 0 ? 9 : 7;
+                payload = raw.subarray(headerLen);
+              }
+              const durUs = (chunk.duration && chunk.duration > 0) ? chunk.duration : defaultAacFrameUs;
+              const tsUs = Math.max(0, chunk.timestamp || 0);
               audioChunksAdded++;
-              muxer.addAudioChunk(chunk, outMeta);
+              muxer.addAudioChunkRaw(payload, chunk.type || "key", tsUs, durUs, outMeta);
             },
             error: (e) => { audioErr = e; }
           });
