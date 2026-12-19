@@ -354,6 +354,42 @@
         grid-template-columns: repeat(5, minmax(0, 1fr));
       }
     }
+    .strip-loader {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 9px 11px;
+    }
+    .strip-loader-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .strip-loader-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .strip-loader-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), #ff8a65);
+      transition: width 0.08s linear;
+    }
+    @keyframes thumbPop {
+      0% { opacity: 0; transform: scale(0.82); }
+      100% { opacity: 1; transform: scale(1); }
+    }
     .thumb-item {
       position: relative;
       width: 100%;
@@ -368,6 +404,9 @@
       -webkit-user-select: none;
       -webkit-touch-callout: none;
       transition: transform 0.12s ease, opacity 0.12s ease, border-color 0.12s ease;
+    }
+    .thumb-item.pop-in {
+      animation: thumbPop 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     .thumb-item.current {
       border-color: var(--accent);
@@ -742,6 +781,15 @@
           </div>
         </div>
         <div class="strip-hint">사진을 꾹 눌러 드래그하면 순서를 자유롭게 바꿀 수 있어요</div>
+        <div class="strip-loader" id="stripLoader" style="display:none;">
+          <div class="strip-loader-head">
+            <span id="stripLoaderText">사진 불러오는 중...</span>
+            <button type="button" class="btn-secondary btn-mini" id="cancelLoadBtn">중단</button>
+          </div>
+          <div class="strip-loader-track">
+            <div class="strip-loader-fill" id="stripLoaderFill"></div>
+          </div>
+        </div>
         <div class="photo-strip" id="photoStrip"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <label class="file-btn btn-secondary">
@@ -1609,7 +1657,18 @@
 
       ctx.fillStyle = "#0b0c10";
       ctx.fillRect(0, 0, W, H);
-      if (n === 0) return;
+      if (n === 0) {
+        if (isLoadingPhotos) {
+          ctx.save();
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = `700 ${Math.round(34 * uiScale)}px Pretendard, sans-serif`;
+          ctx.fillText("사진 불러오는 중...", W / 2, H / 2);
+          ctx.restore();
+        }
+        return;
+      }
 
       const R = state.zoomRatio;
       const dir = state.zoomDir;
@@ -2180,6 +2239,16 @@
         ctx.fill();
         ctx.restore();
         }
+      } else if (isLoadingPhotos) {
+        ctx.save();
+        ctx.fillStyle = "#101217";
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.fillStyle = "rgba(255,255,255,0.86)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `700 ${Math.round(34 * cs)}px Pretendard, sans-serif`;
+        ctx.fillText("사진 불러오는 중...", sx + sw / 2, sy + sh / 2);
+        ctx.restore();
       }
 
       // 2) Draw cutout case PNG over photos (direct draw while pinching, pre-scaled cache otherwise)
@@ -2796,74 +2865,81 @@
       finishThumbReorder(true);
     });
 
+    function createThumbItem(s, i, animatePop = false) {
+      const div = document.createElement("div");
+      const isDraggingThis = reorderState && reorderState.active && reorderState.currentIdx === i;
+      div.className = "thumb-item" + (i === state.idx ? " current" : "") + (isDraggingThis ? " dragging-source" : "") + (animatePop ? " pop-in" : "");
+      div.dataset.index = String(i);
+
+      div.addEventListener("contextmenu", (e) => e.preventDefault());
+      div.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".thumb-del")) return;
+        if (state.isPlaying || state.isExporting || isLoadingPhotos) return;
+        const curIdx = Number(div.dataset.index);
+        const rect = div.getBoundingClientRect();
+        const isMouse = e.pointerType === "mouse";
+        const rs = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          startIdx: curIdx,
+          currentIdx: curIdx,
+          width: rect.width,
+          height: rect.height,
+          isMouse,
+          active: false,
+          movedTooFar: false,
+          ghost: null,
+          timer: null
+        };
+        reorderState = rs;
+        rs.timer = setTimeout(() => {
+          if (reorderState === rs && !rs.active && !rs.movedTooFar) {
+            startThumbReorder(rs, rs.startX, rs.startY);
+          }
+        }, isMouse ? 160 : 210);
+      });
+
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.src = s.thumbUrl;
+
+      const badge = document.createElement("span");
+      badge.className = "thumb-badge";
+      badge.textContent = String(i + 1);
+
+      const del = document.createElement("button");
+      del.className = "thumb-del";
+      del.textContent = "×";
+      del.onclick = (e) => {
+        e.stopPropagation();
+        if (isLoadingPhotos) return;
+        if (state.slides.length <= 2) {
+          statusMsg.textContent = "최소 2장은 있어야 재생할 수 있어요.";
+          return;
+        }
+        const curIdx = Number(div.dataset.index);
+        const [removed] = state.slides.splice(curIdx, 1);
+        releaseSlideMedia(removed);
+        state.idx = state.idx % state.slides.length;
+        state.zoomPos = state.idx;
+        renderStrip();
+        prefetchSlidesAround(state.idx);
+        drawFrame();
+      };
+
+      div.append(img, badge, del);
+      return div;
+    }
+
     function renderStrip() {
       countSpan.textContent = state.slides.length;
       updateDurationEstimate();
       photoStrip.innerHTML = "";
       const frag = document.createDocumentFragment();
       state.slides.forEach((s, i) => {
-        const div = document.createElement("div");
-        const isDraggingThis = reorderState && reorderState.active && reorderState.currentIdx === i;
-        div.className = "thumb-item" + (i === state.idx ? " current" : "") + (isDraggingThis ? " dragging-source" : "");
-        div.dataset.index = String(i);
-
-        div.addEventListener("contextmenu", (e) => e.preventDefault());
-        div.addEventListener("pointerdown", (e) => {
-          if (e.target.closest(".thumb-del")) return;
-          if (state.isPlaying || state.isExporting) return;
-          const rect = div.getBoundingClientRect();
-          const isMouse = e.pointerType === "mouse";
-          const rs = {
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startY: e.clientY,
-            startIdx: i,
-            currentIdx: i,
-            width: rect.width,
-            height: rect.height,
-            isMouse,
-            active: false,
-            movedTooFar: false,
-            ghost: null,
-            timer: null
-          };
-          reorderState = rs;
-          rs.timer = setTimeout(() => {
-            if (reorderState === rs && !rs.active && !rs.movedTooFar) {
-              startThumbReorder(rs, rs.startX, rs.startY);
-            }
-          }, isMouse ? 160 : 210);
-        });
-
-        const img = document.createElement("img");
-        img.loading = "lazy";
-        img.decoding = "async";
-        img.src = s.thumbUrl;
-
-        const badge = document.createElement("span");
-        badge.className = "thumb-badge";
-        badge.textContent = String(i + 1);
-
-        const del = document.createElement("button");
-        del.className = "thumb-del";
-        del.textContent = "×";
-        del.onclick = (e) => {
-          e.stopPropagation();
-          if (state.slides.length <= 2) {
-            statusMsg.textContent = "최소 2장은 있어야 재생할 수 있어요.";
-            return;
-          }
-          const [removed] = state.slides.splice(i, 1);
-          releaseSlideMedia(removed);
-          state.idx = state.idx % state.slides.length;
-          state.zoomPos = state.idx;
-          renderStrip();
-          prefetchSlidesAround(state.idx);
-          drawFrame();
-        };
-
-        div.append(img, badge, del);
-        frag.appendChild(div);
+        frag.appendChild(createThumbItem(s, i, false));
       });
       photoStrip.appendChild(frag);
     }
@@ -2872,6 +2948,13 @@
     const MAX_CACHED_CARD = 24;
     const MAX_CACHED_FULL = 14;
     let slideLruTick = 0;
+    let loadSessionId = 0;
+    let isLoadingPhotos = false;
+
+    const stripLoader = document.getElementById("stripLoader");
+    const stripLoaderText = document.getElementById("stripLoaderText");
+    const stripLoaderFill = document.getElementById("stripLoaderFill");
+    const cancelLoadBtn = document.getElementById("cancelLoadBtn");
 
     const thumbScratchCanvas = document.createElement("canvas");
     thumbScratchCanvas.width = 120;
@@ -2924,9 +3007,17 @@
       }
       const objUrl = URL.createObjectURL(file);
       const im = await new Promise((res) => {
+        let done = false;
+        const finish = (v) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          res(v);
+        };
+        const timer = setTimeout(() => finish(null), 6000);
         const el = new Image();
-        el.onload = () => res(el);
-        el.onerror = () => res(null);
+        el.onload = () => finish(el);
+        el.onerror = () => finish(null);
         el.src = objUrl;
       });
       if (!im) {
@@ -3119,21 +3210,98 @@
       }
     }
 
-    async function loadImageFiles(files) {
-      const loaded = [];
-      let skipped = 0;
-      const total = files.length;
-      for (let i = 0; i < total; i++) {
-        const f = files[i];
-        if (i === 0 || i % 4 === 0 || i === total - 1) {
-          statusMsg.textContent = `사진 불러오는 중... (${i + 1} / ${total}장)`;
-          await new Promise((r) => setTimeout(r, 0));
+    function nextPaint() {
+      return new Promise((resolve) => {
+        if (document.visibilityState === "visible" && typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => setTimeout(resolve, 0));
+        } else {
+          setTimeout(resolve, 0);
         }
+      });
+    }
+
+    function updateStripLoaderUI(done, total) {
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      const msg = `사진 불러오는 중... ${done} / ${total}장 (${pct}%)`;
+      if (stripLoader) stripLoader.style.display = "flex";
+      if (stripLoaderText) stripLoaderText.textContent = msg;
+      if (stripLoaderFill) stripLoaderFill.style.width = `${pct}%`;
+      statusMsg.textContent = msg;
+      setProgressUI(pct, `불러오는 중 · ${done} / ${total}장`);
+    }
+
+    function hideStripLoaderUI() {
+      if (stripLoader) stripLoader.style.display = "none";
+      if (stripLoaderFill) stripLoaderFill.style.width = "0%";
+    }
+
+    if (cancelLoadBtn) {
+      cancelLoadBtn.onclick = () => {
+        if (!isLoadingPhotos) return;
+        loadSessionId++;
+        isLoadingPhotos = false;
+        hideStripLoaderUI();
+        if (state.slides.length === 0) {
+          loadSampleSlides();
+          state.isSample = true;
+          statusMsg.textContent = "불러오기를 중단해 기본 샘플로 되돌렸어요.";
+        } else {
+          updateDurationEstimate();
+          prefetchSlidesAround(state.idx);
+          drawFrame();
+          setProgressUI(0, "대기 중 · 0%");
+          statusMsg.textContent = `불러오기를 중단했어요. 지금까지 불러온 ${state.slides.length}장을 바로 사용할 수 있어요!`;
+        }
+      };
+    }
+
+    async function streamLoadImageFiles(files, replace) {
+      if (!files.length) return;
+      if (state.isPlaying) stopPlayback();
+
+      const mySession = ++loadSessionId;
+      isLoadingPhotos = true;
+
+      const shouldClear = replace || state.isSample;
+      if (shouldClear) {
+        releaseAllSlides(state.slides);
+        state.slides = [];
+        state.isSample = false;
+        state.idx = 0;
+        state.nextIdx = 0;
+        state.zoomPos = 0;
+        state.flipProgress = 0;
+        photoStrip.innerHTML = "";
+        countSpan.textContent = "0";
+        updateDurationEstimate();
+        drawFrame();
+      }
+
+      const total = files.length;
+      let addedCount = 0;
+      let skipped = 0;
+      updateStripLoaderUI(0, total);
+      // Paint cleared strip + loading bar immediately before decoding photo #1
+      await nextPaint();
+
+      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
+
+      for (let i = 0; i < total; i++) {
+        if (mySession !== loadSessionId) return;
+        const f = files[i];
         const { img: sourceImg, objUrl } = await decodeSourceFromFile(f, 240);
+        if (mySession !== loadSessionId) {
+          releaseBitmap(sourceImg);
+          if (objUrl) URL.revokeObjectURL(objUrl);
+          return;
+        }
         if (!sourceImg) {
           skipped++;
+          updateStripLoaderUI(i + 1, total);
+          await nextPaint();
           continue;
         }
+
         thumbScratchCtx.imageSmoothingEnabled = true;
         thumbScratchCtx.imageSmoothingQuality = "medium";
         thumbScratchCtx.clearRect(0, 0, 120, 160);
@@ -3142,7 +3310,7 @@
         releaseBitmap(sourceImg);
         if (objUrl) URL.revokeObjectURL(objUrl);
 
-        loaded.push({
+        const slide = {
           file: f,
           img: null,
           fullImg: null,
@@ -3152,70 +3320,70 @@
           _decodingCard: null,
           _decodingFull: null,
           _lruTick: 0
-        });
-      }
-      if (skipped > 0) {
-        statusMsg.textContent = `일부 읽을 수 없는 파일 ${skipped}장을 제외하고 ${loaded.length}장을 불러왔어요.`;
-      }
-      return loaded;
-    }
+        };
+        const slideIdx = state.slides.length;
+        state.slides.push(slide);
+        addedCount++;
 
-    fileInput.addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      if (!files.length) return;
-      const loaded = await loadImageFiles(files);
-      if (!loaded.length) {
+        // Pop each photo into the strip immediately ("탁탁탁")
+        const thumbEl = createThumbItem(slide, slideIdx, true);
+        photoStrip.appendChild(thumbEl);
+        countSpan.textContent = String(state.slides.length);
+        updateStripLoaderUI(i + 1, total);
+
+        // Immediately show the first real photo on the preview canvas
+        if (slideIdx === 0) {
+          await ensureSlideDecoded(slide, preloadKind);
+          if (mySession !== loadSessionId) return;
+          drawFrame();
+        } else if (slideIdx === 1) {
+          ensureSlideDecoded(slide, preloadKind).then(() => {
+            if (!state.isPlaying) drawFrame();
+          });
+        }
+
+        // Yield so every single photo visibly pops in without freezing UI
+        await nextPaint();
+      }
+
+      if (mySession !== loadSessionId) return;
+      isLoadingPhotos = false;
+      hideStripLoaderUI();
+
+      if (state.slides.length === 0) {
+        loadSampleSlides();
+        state.isSample = true;
+        setProgressUI(0, "대기 중 · 0%");
         statusMsg.textContent = "불러올 수 있는 이미지 파일이 없어요.";
-        fileInput.value = "";
         return;
       }
-      releaseAllSlides(state.slides);
-      state.slides = loaded;
-      state.isSample = false;
-      state.idx = 0;
-      state.nextIdx = 0;
-      state.zoomPos = 0;
-      state.flipProgress = 0;
-      renderStrip();
-      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
-      await preloadSlideWindow(state.slides, 0, Math.min(6, state.slides.length), preloadKind);
-      prefetchSlidesAround(0);
-      drawFrame();
-      setProgressUI(0, "대기 중 · 0%");
-      statusMsg.textContent = `${loaded.length}장의 사진이 적용됐어요!`;
-      fileInput.value = "";
-    });
 
-    addFileInput.addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      if (!files.length) return;
-      const loaded = await loadImageFiles(files);
-      if (!loaded.length) {
-        statusMsg.textContent = "추가할 수 있는 이미지 파일이 없어요.";
-        addFileInput.value = "";
-        return;
-      }
-      if (state.isSample) {
-        releaseAllSlides(state.slides);
-        state.slides = loaded;
-        state.isSample = false;
-        state.idx = 0;
-        state.nextIdx = 0;
-        state.zoomPos = 0;
-      } else {
-        state.slides = state.slides.concat(loaded);
-      }
-      renderStrip();
-      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
-      await preloadSlideWindow(state.slides, state.idx, Math.min(6, state.slides.length - state.idx), preloadKind);
+      updateDurationEstimate();
       prefetchSlidesAround(state.idx);
       drawFrame();
-      statusMsg.textContent = `선택 순서대로 ${loaded.length}장을 추가해 총 ${state.slides.length}장이 됐어요!`;
+      setProgressUI(0, "대기 중 · 0%");
+      const skipNote = skipped > 0 ? ` (읽기 실패 ${skipped}장 제외)` : "";
+      statusMsg.textContent = replace
+        ? `${addedCount}장의 사진이 적용됐어요!${skipNote}`
+        : `선택 순서대로 ${addedCount}장을 추가해 총 ${state.slides.length}장이 됐어요!${skipNote}`;
+    }
+
+    fileInput.addEventListener("change", (e) => {
+      const files = Array.from(e.target.files || []);
+      fileInput.value = "";
+      if (!files.length) return;
+      streamLoadImageFiles(files, true);
+    });
+
+    addFileInput.addEventListener("change", (e) => {
+      const files = Array.from(e.target.files || []);
       addFileInput.value = "";
+      if (!files.length) return;
+      streamLoadImageFiles(files, false);
     });
 
     shuffleBtn.onclick = () => {
-      if (state.isPlaying || state.slides.length < 2) return;
+      if (state.isPlaying || isLoadingPhotos || state.slides.length < 2) return;
       for (let i = state.slides.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [state.slides[i], state.slides[j]] = [state.slides[j], state.slides[i]];
@@ -3232,8 +3400,12 @@
     };
 
     document.getElementById("resetSampleBtn").onclick = () => {
+      loadSessionId++;
+      isLoadingPhotos = false;
+      hideStripLoaderUI();
       loadSampleSlides();
       state.isSample = true;
+      setProgressUI(0, "대기 중 · 0%");
       statusMsg.textContent = "홍콩 샘플 카드로 되돌렸어요.";
     };
 
