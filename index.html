@@ -1342,10 +1342,11 @@
       g.fillStyle = "rgba(255,255,255,0.78)";
       g.fillText(sub, 180, 424);
 
-      return { img: c, thumbUrl: c.toDataURL("image/jpeg", 0.85), label: zh };
+      return { img: c, thumbUrl: c.toDataURL("image/jpeg", 0.85), label: zh, isSample: true };
     }
 
     function loadSampleSlides() {
+      if (typeof releaseAllSlides === "function") releaseAllSlides(state.slides);
       state.slides = [
         makeSampleSlide("ADMIRALTY", "金鐘 어드미럴티", "#184f91", "ISLAND LINE · 홍콩섬"),
         makeSampleSlide("CENTRAL", "中環 센트럴", "#c4242b", "TSUEN WAN LINE · 센트럴 마켓"),
@@ -1731,7 +1732,8 @@
 
       for (let i = 0; i < layers.length; i++) {
         const { sl, M, scale } = layers[i];
-        const srcImg = sl.fullImg || sl.img;
+        const srcImg = getSlideRenderSource(sl, "full");
+        if (!srcImg) continue;
         const isOutermost = i === 0;
 
         // Smooth fade-in only for ultra-tiny pinpoint layers so deep tunnels stay crisp
@@ -1935,8 +1937,9 @@
       if (state.slides.length > 0) {
         const currIdx = state.idx % state.slides.length;
         const nextIdx = state.nextIdx % state.slides.length;
-        const curr = state.slides[currIdx].img;
-        const next = state.slides[nextIdx].img;
+        const curr = getSlideRenderSource(state.slides[currIdx], "card");
+        const next = getSlideRenderSource(state.slides[nextIdx], "card");
+        if (curr && next) {
 
         // Deterministic slight physical misalignment per card index
         const jitter = (idx) => ({
@@ -2176,6 +2179,7 @@
         roundRect(ctx, cx0 + cw0 - 6 * cs, cy0 + half - 14 * cs, 14 * cs, 28 * cs, 4 * cs);
         ctx.fill();
         ctx.restore();
+        }
       }
 
       // 2) Draw cutout case PNG over photos (direct draw while pinching, pre-scaled cache otherwise)
@@ -2439,6 +2443,7 @@
     function flipOnce(onDone) {
       if (state.slides.length < 2) { onDone && onDone(); return; }
       state.nextIdx = (state.idx + 1) % state.slides.length;
+      prefetchSlidesAround(state.nextIdx);
       const dur = Math.min(MAX_FALL_MS, Math.max(70, state.speed));
       const start = performance.now();
       playClick();
@@ -2469,6 +2474,7 @@
       if (n < 2) { onDone && onDone(); return; }
       const fromPos = state.idx;
       const toPos = fromPos + 1;
+      prefetchSlidesAround(toPos % n);
       const stepTotalMs = Math.max(1, state.zoomDuration + state.zoomHold);
       const holdFrac = state.zoomHold / stepTotalMs;
       const dur = Math.min(1600, Math.max(450, Math.round(state.zoomDuration * 0.75)));
@@ -2555,6 +2561,7 @@
           lastHighlight = curSlide;
           state.idx = curSlide;
           updateStripHighlight();
+          prefetchSlidesAround(curSlide);
         }
 
         const pct = progress * 100;
@@ -2565,6 +2572,7 @@
         playRafId = requestAnimationFrame(tick);
       }
 
+      prefetchSlidesAround(0);
       playRafId = requestAnimationFrame(tick);
     }
 
@@ -2584,6 +2592,7 @@
       state.idx = 0;
       state.nextIdx = 0;
       state.flipProgress = 0;
+      prefetchSlidesAround(0);
       const { steps, totalDur } = buildFlipTimeline(totalSteps, state.speed);
 
       const seqStart = performance.now();
@@ -2619,6 +2628,7 @@
           playClick();
           state.idx = baseIdx;
           updateStripHighlight();
+          prefetchSlidesAround(targetIdx);
         }
 
         if (elapsed < st.flipEnd) {
@@ -2642,9 +2652,10 @@
     }
 
     function updateStripHighlight() {
-      Array.from(photoStrip.children).forEach((el, i) => {
-        el.classList.toggle("current", i === state.idx);
-      });
+      const prev = photoStrip.querySelector(".thumb-item.current");
+      if (prev) prev.classList.remove("current");
+      const cur = photoStrip.children[state.idx];
+      if (cur) cur.classList.add("current");
     }
 
     const estDurationSpan = document.getElementById("estDurationSpan");
@@ -2789,6 +2800,7 @@
       countSpan.textContent = state.slides.length;
       updateDurationEstimate();
       photoStrip.innerHTML = "";
+      const frag = document.createDocumentFragment();
       state.slides.forEach((s, i) => {
         const div = document.createElement("div");
         const isDraggingThis = reorderState && reorderState.active && reorderState.currentIdx === i;
@@ -2824,6 +2836,8 @@
         });
 
         const img = document.createElement("img");
+        img.loading = "lazy";
+        img.decoding = "async";
         img.src = s.thumbUrl;
 
         const badge = document.createElement("span");
@@ -2839,62 +2853,309 @@
             statusMsg.textContent = "최소 2장은 있어야 재생할 수 있어요.";
             return;
           }
-          state.slides.splice(i, 1);
+          const [removed] = state.slides.splice(i, 1);
+          releaseSlideMedia(removed);
           state.idx = state.idx % state.slides.length;
           state.zoomPos = state.idx;
           renderStrip();
+          prefetchSlidesAround(state.idx);
           drawFrame();
         };
 
         div.append(img, badge, del);
-        photoStrip.appendChild(div);
+        frag.appendChild(div);
+      });
+      photoStrip.appendChild(frag);
+    }
+
+    // Bounded LRU slide cache so 300+ photos never exhaust GPU/canvas memory
+    const MAX_CACHED_CARD = 24;
+    const MAX_CACHED_FULL = 14;
+    let slideLruTick = 0;
+
+    const thumbScratchCanvas = document.createElement("canvas");
+    thumbScratchCanvas.width = 120;
+    thumbScratchCanvas.height = 160;
+    const thumbScratchCtx = thumbScratchCanvas.getContext("2d");
+
+    const cardDecodeCanvas = document.createElement("canvas");
+    cardDecodeCanvas.width = 720;
+    cardDecodeCanvas.height = 960;
+    const cardDecodeCtx = cardDecodeCanvas.getContext("2d");
+
+    const fullDecodeCanvas = document.createElement("canvas");
+    const fullDecodeCtx = fullDecodeCanvas.getContext("2d");
+
+    function releaseBitmap(bm) {
+      if (bm && typeof bm.close === "function") {
+        try { bm.close(); } catch (e) {}
+      }
+    }
+
+    function releaseSlideMedia(sl) {
+      if (!sl || sl.isSample) return;
+      releaseBitmap(sl.img);
+      releaseBitmap(sl.fullImg);
+      sl.img = null;
+      sl.fullImg = null;
+      sl._decodingCard = null;
+      sl._decodingFull = null;
+    }
+
+    function releaseAllSlides(slides) {
+      if (!Array.isArray(slides)) return;
+      for (const sl of slides) releaseSlideMedia(sl);
+    }
+
+    async function decodeSourceFromFile(file, maxThumbWidth = 0) {
+      if (typeof createImageBitmap === "function") {
+        try {
+          const opts = { imageOrientation: "from-image" };
+          if (maxThumbWidth > 0) opts.resizeWidth = maxThumbWidth;
+          return { img: await createImageBitmap(file, opts), objUrl: null };
+        } catch (err) {
+          // Fallback without resizeWidth if browser rejects it
+          if (maxThumbWidth > 0) {
+            try {
+              return { img: await createImageBitmap(file, { imageOrientation: "from-image" }), objUrl: null };
+            } catch (e2) {}
+          }
+        }
+      }
+      const objUrl = URL.createObjectURL(file);
+      const im = await new Promise((res) => {
+        const el = new Image();
+        el.onload = () => res(el);
+        el.onerror = () => res(null);
+        el.src = objUrl;
+      });
+      if (!im) {
+        URL.revokeObjectURL(objUrl);
+        return { img: null, objUrl: null };
+      }
+      return { img: im, objUrl };
+    }
+
+    function canvasToCompactImage(cnv) {
+      if (typeof createImageBitmap === "function") {
+        return createImageBitmap(cnv);
+      }
+      return new Promise((res) => {
+        const im = new Image();
+        im.onload = () => res(im);
+        im.onerror = () => res(null);
+        im.src = cnv.toDataURL("image/jpeg", 0.88);
       });
     }
 
-    function resizeFullCanvas(img, maxDim = 1440) {
-      const iw = img.naturalWidth || img.width || 1080;
-      const ih = img.naturalHeight || img.height || 1080;
-      const scale = Math.min(1, maxDim / Math.max(iw, ih));
-      const tw = Math.max(16, Math.round(iw * scale));
-      const th = Math.max(16, Math.round(ih * scale));
-      const c = document.createElement("canvas");
-      c.width = tw;
-      c.height = th;
-      const g = c.getContext("2d");
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = "high";
-      g.drawImage(img, 0, 0, tw, th);
-      return c;
+    function evictSlideCache(kind) {
+      const prop = kind === "full" ? "fullImg" : "img";
+      const limit = kind === "full" ? MAX_CACHED_FULL : MAX_CACHED_CARD;
+      const n = state.slides.length;
+      const cached = [];
+      const protectedSet = new Set();
+      if (n > 0) {
+        const center = state.mode === "infinite-zoom" ? Math.floor(state.zoomPos) : state.idx;
+        for (let d = -2; d <= 10; d++) {
+          const idx = ((center + d) % n + n) % n;
+          protectedSet.add(state.slides[idx]);
+        }
+        protectedSet.add(state.slides[state.nextIdx % n]);
+      }
+      for (const sl of state.slides) {
+        if (!sl.isSample && sl[prop]) cached.push(sl);
+      }
+      if (cached.length <= limit) return;
+      cached.sort((a, b) => (a._lruTick || 0) - (b._lruTick || 0));
+      let toEvict = cached.length - limit;
+      for (const sl of cached) {
+        if (toEvict <= 0) break;
+        if (protectedSet.has(sl)) continue;
+        releaseBitmap(sl[prop]);
+        sl[prop] = null;
+        toEvict--;
+      }
+    }
+
+    function ensureSlideDecoded(sl, kind = "card") {
+      if (!sl || sl.isSample || !sl.file) return Promise.resolve(sl ? (sl.fullImg || sl.img) : null);
+      if (kind === "full" && sl.fullImg) {
+        sl._lruTick = ++slideLruTick;
+        return Promise.resolve(sl.fullImg);
+      }
+      if (kind === "card" && sl.img) {
+        sl._lruTick = ++slideLruTick;
+        return Promise.resolve(sl.img);
+      }
+      const inFlightKey = kind === "full" ? "_decodingFull" : "_decodingCard";
+      if (sl[inFlightKey]) return sl[inFlightKey];
+
+      const promise = (async () => {
+        const { img: raw, objUrl } = await decodeSourceFromFile(sl.file);
+        if (!raw) return null;
+        try {
+          let result = null;
+          if (kind === "full") {
+            const iw = raw.naturalWidth || raw.width || 1080;
+            const ih = raw.naturalHeight || raw.height || 1080;
+            const scale = Math.min(1, 1440 / Math.max(iw, ih));
+            const tw = Math.max(16, Math.round(iw * scale));
+            const th = Math.max(16, Math.round(ih * scale));
+            fullDecodeCanvas.width = tw;
+            fullDecodeCanvas.height = th;
+            fullDecodeCtx.imageSmoothingEnabled = true;
+            fullDecodeCtx.imageSmoothingQuality = "high";
+            fullDecodeCtx.clearRect(0, 0, tw, th);
+            fullDecodeCtx.drawImage(raw, 0, 0, tw, th);
+            result = await canvasToCompactImage(fullDecodeCanvas);
+            if (result) {
+              releaseBitmap(sl.fullImg);
+              sl.fullImg = result;
+            }
+          } else {
+            cardDecodeCtx.imageSmoothingEnabled = true;
+            cardDecodeCtx.imageSmoothingQuality = "high";
+            cardDecodeCtx.clearRect(0, 0, 720, 960);
+            drawImageCover(cardDecodeCtx, raw, 0, 0, 720, 960);
+            result = await canvasToCompactImage(cardDecodeCanvas);
+            if (result) {
+              releaseBitmap(sl.img);
+              sl.img = result;
+            }
+          }
+          sl._lruTick = ++slideLruTick;
+          evictSlideCache(kind);
+          return result;
+        } finally {
+          releaseBitmap(raw);
+          if (objUrl) URL.revokeObjectURL(objUrl);
+          sl[inFlightKey] = null;
+        }
+      })();
+
+      sl[inFlightKey] = promise;
+      return promise;
+    }
+
+    function getSlideThumbFallback(sl) {
+      if (!sl || !sl.thumbUrl) return null;
+      if (!sl.thumbImg) {
+        const im = new Image();
+        im.onload = () => {
+          if (!state.isPlaying) drawFrame();
+        };
+        im.src = sl.thumbUrl;
+        sl.thumbImg = im;
+      }
+      return sl.thumbImg.complete && sl.thumbImg.naturalWidth > 0 ? sl.thumbImg : null;
+    }
+
+    function getSlideRenderSource(sl, kind = "card") {
+      if (!sl) return null;
+      if (sl.isSample) return sl.img;
+      sl._lruTick = ++slideLruTick;
+      if (kind === "full") {
+        if (sl.fullImg) return sl.fullImg;
+        ensureSlideDecoded(sl, "full").then((res) => {
+          if (res && !state.isPlaying) drawFrame();
+        });
+        return sl.img || getSlideThumbFallback(sl);
+      }
+      if (sl.img) return sl.img;
+      ensureSlideDecoded(sl, "card").then((res) => {
+        if (res && !state.isPlaying) drawFrame();
+      });
+      return getSlideThumbFallback(sl);
+    }
+
+    let prefetchQueue = [];
+    let prefetchActive = 0;
+    const MAX_PREFETCH_CONCURRENCY = 2;
+
+    function pumpPrefetchQueue() {
+      while (prefetchActive < MAX_PREFETCH_CONCURRENCY && prefetchQueue.length > 0) {
+        const job = prefetchQueue.shift();
+        if (!job || !job.sl || job.sl.isSample || !job.sl.file) continue;
+        if (job.kind === "full" && job.sl.fullImg) continue;
+        if (job.kind === "card" && job.sl.img) continue;
+        prefetchActive++;
+        ensureSlideDecoded(job.sl, job.kind)
+          .catch(() => {})
+          .finally(() => {
+            prefetchActive--;
+            pumpPrefetchQueue();
+          });
+      }
+    }
+
+    function prefetchSlidesAround(centerIdx) {
+      const n = state.slides.length;
+      if (n === 0) return;
+      const isZoom = state.mode === "infinite-zoom";
+      const kind = isZoom ? "full" : "card";
+      const startOff = isZoom ? -1 : 0;
+      const endOff = isZoom ? 8 : 12;
+      prefetchQueue = [];
+      for (let d = startOff; d <= endOff; d++) {
+        let idx = centerIdx + d;
+        if (isZoom && state.zoomLoop) {
+          idx = ((idx % n) + n) % n;
+        } else if (idx < 0 || idx >= n) {
+          continue;
+        }
+        const sl = state.slides[idx];
+        if (!sl || sl.isSample || !sl.file) continue;
+        if (kind === "full" && sl.fullImg) continue;
+        if (kind === "card" && sl.img) continue;
+        prefetchQueue.push({ sl, kind });
+      }
+      pumpPrefetchQueue();
+    }
+
+    async function preloadSlideWindow(slides, startIdx, count, kind) {
+      const end = Math.min(slides.length, startIdx + count);
+      for (let i = startIdx; i < end; i++) {
+        await ensureSlideDecoded(slides[i], kind);
+      }
     }
 
     async function loadImageFiles(files) {
-      statusMsg.textContent = "선택한 순서대로 사진을 불러오는 중...";
-      const loaded = new Array(files.length);
-      for (let i = 0; i < files.length; i++) {
+      const loaded = [];
+      let skipped = 0;
+      const total = files.length;
+      for (let i = 0; i < total; i++) {
         const f = files[i];
-        let sourceImg = null;
-        if (typeof createImageBitmap === "function") {
-          try {
-            sourceImg = await createImageBitmap(f, { imageOrientation: "from-image" });
-          } catch (err) {
-            sourceImg = null;
-          }
+        if (i === 0 || i % 4 === 0 || i === total - 1) {
+          statusMsg.textContent = `사진 불러오는 중... (${i + 1} / ${total}장)`;
+          await new Promise((r) => setTimeout(r, 0));
         }
-        let objUrl = null;
+        const { img: sourceImg, objUrl } = await decodeSourceFromFile(f, 240);
         if (!sourceImg) {
-          objUrl = URL.createObjectURL(f);
-          sourceImg = await new Promise((res) => {
-            const im = new Image();
-            im.onload = () => res(im);
-            im.src = objUrl;
-          });
+          skipped++;
+          continue;
         }
-        const thumb = resizeToCardCanvas(sourceImg, 120, 160).toDataURL("image/jpeg", 0.8);
-        const cached = resizeToCardCanvas(sourceImg, 720, 960);
-        const fullImg = resizeFullCanvas(sourceImg, 1440);
-        if (sourceImg.close) sourceImg.close();
+        thumbScratchCtx.imageSmoothingEnabled = true;
+        thumbScratchCtx.imageSmoothingQuality = "medium";
+        thumbScratchCtx.clearRect(0, 0, 120, 160);
+        drawImageCover(thumbScratchCtx, sourceImg, 0, 0, 120, 160);
+        const thumb = thumbScratchCanvas.toDataURL("image/jpeg", 0.72);
+        releaseBitmap(sourceImg);
         if (objUrl) URL.revokeObjectURL(objUrl);
-        loaded[i] = { img: cached, fullImg, thumbUrl: thumb, label: f.name };
+
+        loaded.push({
+          file: f,
+          img: null,
+          fullImg: null,
+          thumbImg: null,
+          thumbUrl: thumb,
+          label: f.name,
+          _decodingCard: null,
+          _decodingFull: null,
+          _lruTick: 0
+        });
+      }
+      if (skipped > 0) {
+        statusMsg.textContent = `일부 읽을 수 없는 파일 ${skipped}장을 제외하고 ${loaded.length}장을 불러왔어요.`;
       }
       return loaded;
     }
@@ -2903,6 +3164,12 @@
       const files = Array.from(e.target.files || []);
       if (!files.length) return;
       const loaded = await loadImageFiles(files);
+      if (!loaded.length) {
+        statusMsg.textContent = "불러올 수 있는 이미지 파일이 없어요.";
+        fileInput.value = "";
+        return;
+      }
+      releaseAllSlides(state.slides);
       state.slides = loaded;
       state.isSample = false;
       state.idx = 0;
@@ -2910,6 +3177,9 @@
       state.zoomPos = 0;
       state.flipProgress = 0;
       renderStrip();
+      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
+      await preloadSlideWindow(state.slides, 0, Math.min(6, state.slides.length), preloadKind);
+      prefetchSlidesAround(0);
       drawFrame();
       setProgressUI(0, "대기 중 · 0%");
       statusMsg.textContent = `${loaded.length}장의 사진이 적용됐어요!`;
@@ -2920,7 +3190,13 @@
       const files = Array.from(e.target.files || []);
       if (!files.length) return;
       const loaded = await loadImageFiles(files);
+      if (!loaded.length) {
+        statusMsg.textContent = "추가할 수 있는 이미지 파일이 없어요.";
+        addFileInput.value = "";
+        return;
+      }
       if (state.isSample) {
+        releaseAllSlides(state.slides);
         state.slides = loaded;
         state.isSample = false;
         state.idx = 0;
@@ -2930,6 +3206,9 @@
         state.slides = state.slides.concat(loaded);
       }
       renderStrip();
+      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
+      await preloadSlideWindow(state.slides, state.idx, Math.min(6, state.slides.length - state.idx), preloadKind);
+      prefetchSlidesAround(state.idx);
       drawFrame();
       statusMsg.textContent = `선택 순서대로 ${loaded.length}장을 추가해 총 ${state.slides.length}장이 됐어요!`;
       addFileInput.value = "";
@@ -2946,6 +3225,7 @@
       state.zoomPos = 0;
       state.flipProgress = 0;
       renderStrip();
+      prefetchSlidesAround(0);
       drawFrame();
       setProgressUI(0, "순서 섞음 · 0%");
       statusMsg.textContent = "사진 순서를 랜덤으로 섞었어요!";
@@ -4148,6 +4428,7 @@
       state.flipProgress = 0;
       setProgressUI(0, "대기 중 · 0%");
       updateDurationEstimate();
+      prefetchSlidesAround(state.idx);
       drawFrame();
     }
 
