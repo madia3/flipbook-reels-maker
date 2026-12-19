@@ -1233,6 +1233,28 @@
       return buf;
     }
 
+    function normalizeAudioBuffer(buf, targetPeak = 0.85) {
+      if (!buf) return buf;
+      let peak = 0;
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+        const d = buf.getChannelData(ch);
+        for (let i = 0; i < d.length; i++) {
+          const v = Math.abs(d[i]);
+          if (v > peak) peak = v;
+        }
+      }
+      if (peak > 0.0001 && peak < targetPeak) {
+        const gain = Math.min(200, targetPeak / peak);
+        for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+          const d = buf.getChannelData(ch);
+          for (let i = 0; i < d.length; i++) {
+            d[i] = Math.max(-0.98, Math.min(0.98, d[i] * gain));
+          }
+        }
+      }
+      return buf;
+    }
+
     function initWebAudio() {
       try {
         if ("audioSession" in navigator && navigator.audioSession) {
@@ -1249,7 +1271,7 @@
         fetch("flip.mp3")
           .then((r) => r.arrayBuffer())
           .then((buf) => audioCtx.decodeAudioData(buf))
-          .then((decoded) => { flipBuffer = decoded; })
+          .then((decoded) => { flipBuffer = normalizeAudioBuffer(decoded, 0.85); })
           .catch(() => {})
           .finally(() => { flipAudioLoading = false; });
       }
@@ -5651,7 +5673,8 @@
       const muxerOpts = {
         target,
         video: { codec: "avc", width: vConfig.width, height: vConfig.height },
-        fastStart: "in-memory"
+        fastStart: "in-memory",
+        firstTimestampBehavior: "offset"
       };
       if (aChoice) {
         muxerOpts.audio = {
@@ -5808,7 +5831,7 @@
             try {
               const resp = await fetch("flip.mp3");
               const arr = await resp.arrayBuffer();
-              offlineFlipBuf = await oCtx.decodeAudioData(arr);
+              offlineFlipBuf = normalizeAudioBuffer(await oCtx.decodeAudioData(arr), 0.85);
             } catch (e) {
               if (flipBuffer) {
                 try {
@@ -5816,7 +5839,7 @@
                   for (let ch = 0; ch < flipBuffer.numberOfChannels; ch++) {
                     copy.copyToChannel(flipBuffer.getChannelData(ch), ch);
                   }
-                  offlineFlipBuf = copy;
+                  offlineFlipBuf = normalizeAudioBuffer(copy, 0.85);
                 } catch (e2) {}
               }
             }
@@ -5946,7 +5969,7 @@
           try {
             const resp = await fetch("flip.mp3");
             const arr = await resp.arrayBuffer();
-            flipBuffer = await audioCtx.decodeAudioData(arr);
+            flipBuffer = normalizeAudioBuffer(await audioCtx.decodeAudioData(arr), 0.85);
           } catch (e) {}
         }
         // Attach an inaudible keep-alive signal so Chrome/Safari MediaRecorder never drops a quiet audio track
