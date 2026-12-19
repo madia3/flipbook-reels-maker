@@ -1208,11 +1208,12 @@
     function getNoiseBuffer() {
       if (!audioCtx) return null;
       if (noiseBuffer && noiseBuffer.sampleRate === audioCtx.sampleRate) return noiseBuffer;
-      // Paul Kellet pink noise filter: warm, airy, natural spectrum without harsh white-noise hiss
+      // Paul Kellet pink noise filter, peak-normalized to 0.95 for crisp audibility without white-noise hiss
       const len = Math.floor(audioCtx.sampleRate * 2.0);
       const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
       const data = buf.getChannelData(0);
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      let peak = 0.001;
       for (let i = 0; i < len; i++) {
         const w = Math.random() * 2 - 1;
         b0 = 0.99886 * b0 + w * 0.0555179;
@@ -1221,9 +1222,13 @@
         b3 = 0.86650 * b3 + w * 0.3104856;
         b4 = 0.55000 * b4 + w * 0.5329522;
         b5 = -0.7616 * b5 - w * 0.0168980;
-        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        const v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+        data[i] = v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
         b6 = w * 0.115926;
       }
+      const norm = 0.95 / peak;
+      for (let i = 0; i < len; i++) data[i] *= norm;
       noiseBuffer = buf;
       return buf;
     }
@@ -1259,40 +1264,40 @@
       const jitter = 0.92 + Math.random() * 0.16;
       const startOff = Math.random() * 1.2;
 
-      // 1) Crisp paper/PVC card edge brush (no synth oscillator)
+      // 1) Crisp paper/PVC card edge brush
       const src1 = audioCtx.createBufferSource();
       src1.buffer = nb;
       const hp = audioCtx.createBiquadFilter();
       hp.type = "highpass";
-      hp.frequency.setValueAtTime(950 * jitter, now);
+      hp.frequency.setValueAtTime(900 * jitter, now);
       const lp = audioCtx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.setValueAtTime(4200 * jitter, now);
+      lp.frequency.setValueAtTime(4800 * jitter, now);
       const g1 = audioCtx.createGain();
       g1.gain.setValueAtTime(0.0001, now);
-      g1.gain.linearRampToValueAtTime(0.55 * vol, now + 0.004);
-      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+      g1.gain.linearRampToValueAtTime(1.15 * vol, now + 0.005);
+      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.042);
       src1.connect(hp);
       hp.connect(lp);
       lp.connect(g1);
       g1.connect(out);
-      src1.start(now, startOff, 0.04);
+      src1.start(now, startOff, 0.055);
 
       // 2) Soft card landing slap against the deck
       const src2 = audioCtx.createBufferSource();
       src2.buffer = nb;
       const bp = audioCtx.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.setValueAtTime(480 * jitter, now + 0.011);
-      bp.Q.setValueAtTime(0.85, now + 0.011);
+      bp.frequency.setValueAtTime(520 * jitter, now + 0.012);
+      bp.Q.setValueAtTime(0.8, now + 0.012);
       const g2 = audioCtx.createGain();
-      g2.gain.setValueAtTime(0.0001, now + 0.011);
-      g2.gain.linearRampToValueAtTime(0.42 * vol, now + 0.015);
-      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+      g2.gain.setValueAtTime(0.0001, now + 0.012);
+      g2.gain.linearRampToValueAtTime(0.95 * vol, now + 0.017);
+      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.062);
       src2.connect(bp);
       bp.connect(g2);
       g2.connect(out);
-      src2.start(now + 0.011, (startOff + 0.3) % 1.4, 0.05);
+      src2.start(now + 0.012, (startOff + 0.3) % 1.4, 0.07);
     }
 
     let flipTickToggle = 0;
@@ -1302,38 +1307,38 @@
       const nb = getNoiseBuffer();
       if (!out || !nb) return;
       const now = audioCtx.currentTime;
-      const alt = (flipTickToggle++ % 2 === 0) ? 1.03 : 0.95;
+      const alt = (flipTickToggle++ % 2 === 0) ? 1.04 : 0.94;
       const startOff = Math.random() * 1.2;
 
-      // 1) Ultra-short physical plastic/metal ratchet click (impulse-like filtered noise)
+      // 1) Crisp physical plastic/metal ratchet click
       const src1 = audioCtx.createBufferSource();
       src1.buffer = nb;
       const bp1 = audioCtx.createBiquadFilter();
       bp1.type = "bandpass";
-      bp1.frequency.setValueAtTime(2700 * alt, now);
-      bp1.Q.setValueAtTime(3.2, now);
+      bp1.frequency.setValueAtTime(2400 * alt, now);
+      bp1.Q.setValueAtTime(2.0, now);
       const g1 = audioCtx.createGain();
-      g1.gain.setValueAtTime(0.72 * vol, now);
-      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.009);
+      g1.gain.setValueAtTime(1.35 * vol, now);
+      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
       src1.connect(bp1);
       bp1.connect(g1);
       g1.connect(out);
-      src1.start(now, startOff, 0.015);
+      src1.start(now, startOff, 0.025);
 
-      // 2) Subtle toy-case body tap resonance
+      // 2) Toy-case body tap resonance
       const src2 = audioCtx.createBufferSource();
       src2.buffer = nb;
       const bp2 = audioCtx.createBiquadFilter();
       bp2.type = "bandpass";
-      bp2.frequency.setValueAtTime(920 * alt, now);
-      bp2.Q.setValueAtTime(4.2, now);
+      bp2.frequency.setValueAtTime(900 * alt, now);
+      bp2.Q.setValueAtTime(2.5, now);
       const g2 = audioCtx.createGain();
-      g2.gain.setValueAtTime(0.45 * vol, now);
-      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+      g2.gain.setValueAtTime(1.05 * vol, now);
+      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
       src2.connect(bp2);
       bp2.connect(g2);
       g2.connect(out);
-      src2.start(now, (startOff + 0.4) % 1.4, 0.025);
+      src2.start(now, (startOff + 0.4) % 1.4, 0.035);
     }
 
     function playClick(overrideType) {
@@ -1385,21 +1390,21 @@
       const peakT = d * 0.5;
       const startOff = Math.random() * 0.8;
 
-      // Pure warm pink-noise cinema air swell (no sci-fi sine glide)
+      // Warm pink-noise cinema air swell
       const src = audioCtx.createBufferSource();
       src.buffer = nb;
 
       const lp = audioCtx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.Q.setValueAtTime(1.1, now);
+      lp.Q.setValueAtTime(1.2, now);
       if (dir === "in") {
-        lp.frequency.setValueAtTime(160, now);
-        lp.frequency.exponentialRampToValueAtTime(1150, now + peakT);
-        lp.frequency.exponentialRampToValueAtTime(240, now + d);
+        lp.frequency.setValueAtTime(180, now);
+        lp.frequency.exponentialRampToValueAtTime(1350, now + peakT);
+        lp.frequency.exponentialRampToValueAtTime(260, now + d);
       } else {
-        lp.frequency.setValueAtTime(980, now);
-        lp.frequency.exponentialRampToValueAtTime(520, now + peakT);
-        lp.frequency.exponentialRampToValueAtTime(150, now + d);
+        lp.frequency.setValueAtTime(1150, now);
+        lp.frequency.exponentialRampToValueAtTime(560, now + peakT);
+        lp.frequency.exponentialRampToValueAtTime(160, now + d);
       }
 
       const hp = audioCtx.createBiquadFilter();
@@ -1408,7 +1413,7 @@
 
       const g = audioCtx.createGain();
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.exponentialRampToValueAtTime(0.58 * vol, now + peakT);
+      g.gain.exponentialRampToValueAtTime(0.95 * vol, now + peakT);
       g.gain.exponentialRampToValueAtTime(0.0001, now + d);
 
       src.connect(hp);
@@ -1428,35 +1433,35 @@
       // Tight, warm cinema kick/thump
       const sub = audioCtx.createOscillator();
       sub.type = "sine";
-      sub.frequency.setValueAtTime(102, now);
-      sub.frequency.exponentialRampToValueAtTime(44, now + 0.11);
+      sub.frequency.setValueAtTime(110, now);
+      sub.frequency.exponentialRampToValueAtTime(46, now + 0.12);
       const lp = audioCtx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.setValueAtTime(210, now);
+      lp.frequency.setValueAtTime(240, now);
       const sg = audioCtx.createGain();
       sg.gain.setValueAtTime(0.0001, now);
-      sg.gain.linearRampToValueAtTime(0.62 * vol, now + 0.005);
-      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+      sg.gain.linearRampToValueAtTime(0.85 * vol, now + 0.005);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
       sub.connect(lp);
       lp.connect(sg);
       sg.connect(out);
       sub.start(now);
-      sub.stop(now + 0.19);
+      sub.stop(now + 0.21);
 
-      // Soft felt beater transient (warm pink noise)
+      // Soft felt beater transient
       const src = audioCtx.createBufferSource();
       src.buffer = nb;
       const bp = audioCtx.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.setValueAtTime(680, now);
-      bp.Q.setValueAtTime(1.1, now);
+      bp.frequency.setValueAtTime(720, now);
+      bp.Q.setValueAtTime(1.0, now);
       const ng = audioCtx.createGain();
-      ng.gain.setValueAtTime(0.28 * vol, now);
-      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
+      ng.gain.setValueAtTime(0.65 * vol, now);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
       src.connect(bp);
       bp.connect(ng);
       ng.connect(out);
-      src.start(now, Math.random() * 1.2, 0.025);
+      src.start(now, Math.random() * 1.2, 0.03);
     }
 
     function playZoomShutter(vol) {
@@ -1467,11 +1472,11 @@
       const now = audioCtx.currentTime;
       const startOff = Math.random() * 1.2;
 
-      // Realistic DSLR two-curtain mechanical shutter (pure filtered acoustic transients)
+      // Realistic DSLR two-curtain mechanical shutter
       const parts = [
-        { offset: 0, freq: 1850, q: 1.8, dur: 0.015, amp: 0.56 },
-        { offset: 0.002, freq: 340, q: 1.0, dur: 0.022, amp: 0.34 },
-        { offset: 0.032, freq: 3000, q: 2.1, dur: 0.013, amp: 0.42 }
+        { offset: 0, freq: 1850, q: 1.4, dur: 0.022, amp: 1.15 },
+        { offset: 0.002, freq: 380, q: 0.9, dur: 0.028, amp: 0.78 },
+        { offset: 0.034, freq: 3000, q: 1.6, dur: 0.018, amp: 0.92 }
       ];
       for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
@@ -1488,7 +1493,7 @@
         src.connect(f);
         f.connect(g);
         g.connect(out);
-        src.start(t, (startOff + i * 0.25) % 1.4, p.dur + 0.01);
+        src.start(t, (startOff + i * 0.25) % 1.4, p.dur + 0.015);
       }
     }
 
@@ -5335,6 +5340,7 @@
       const buf = targetCtx.createBuffer(1, len, targetCtx.sampleRate);
       const data = buf.getChannelData(0);
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      let peak = 0.001;
       for (let i = 0; i < len; i++) {
         const w = Math.random() * 2 - 1;
         b0 = 0.99886 * b0 + w * 0.0555179;
@@ -5343,9 +5349,13 @@
         b3 = 0.86650 * b3 + w * 0.3104856;
         b4 = 0.55000 * b4 + w * 0.5329522;
         b5 = -0.7616 * b5 - w * 0.0168980;
-        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        const v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+        data[i] = v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
         b6 = w * 0.115926;
       }
+      const norm = 0.95 / peak;
+      for (let i = 0; i < len; i++) data[i] *= norm;
       return buf;
     }
 
@@ -5363,64 +5373,64 @@
         src.start(t);
         return;
       }
-      if (ev.type === "flip-paper") {
+      if (ev.type === "flip-paper" || (ev.type === "flip-classic" && !flipBuf)) {
         const jitter = 0.92 + Math.random() * 0.16;
         const startOff = Math.random() * 1.2;
         const src1 = oCtx.createBufferSource();
         src1.buffer = nb;
         const hp = oCtx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.setValueAtTime(950 * jitter, t);
+        hp.frequency.setValueAtTime(900 * jitter, t);
         const lp = oCtx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.setValueAtTime(4200 * jitter, t);
+        lp.frequency.setValueAtTime(4800 * jitter, t);
         const g1 = oCtx.createGain();
         g1.gain.setValueAtTime(0.0001, t);
-        g1.gain.linearRampToValueAtTime(0.55 * vol, t + 0.004);
-        g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+        g1.gain.linearRampToValueAtTime(1.15 * vol, t + 0.005);
+        g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.042);
         src1.connect(hp); hp.connect(lp); lp.connect(g1); g1.connect(out);
-        src1.start(t, startOff, 0.04);
+        src1.start(t, startOff, 0.055);
 
         const src2 = oCtx.createBufferSource();
         src2.buffer = nb;
         const bp = oCtx.createBiquadFilter();
         bp.type = "bandpass";
-        bp.frequency.setValueAtTime(480 * jitter, t + 0.011);
-        bp.Q.setValueAtTime(0.85, t + 0.011);
+        bp.frequency.setValueAtTime(520 * jitter, t + 0.012);
+        bp.Q.setValueAtTime(0.8, t + 0.012);
         const g2 = oCtx.createGain();
-        g2.gain.setValueAtTime(0.0001, t + 0.011);
-        g2.gain.linearRampToValueAtTime(0.42 * vol, t + 0.015);
-        g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.048);
+        g2.gain.setValueAtTime(0.0001, t + 0.012);
+        g2.gain.linearRampToValueAtTime(0.95 * vol, t + 0.017);
+        g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.062);
         src2.connect(bp); bp.connect(g2); g2.connect(out);
-        src2.start(t + 0.011, (startOff + 0.3) % 1.4, 0.05);
+        src2.start(t + 0.012, (startOff + 0.3) % 1.4, 0.07);
         return;
       }
       if (ev.type === "flip-tick") {
-        const alt = (ev.index % 2 === 0) ? 1.03 : 0.95;
+        const alt = (ev.index % 2 === 0) ? 1.04 : 0.94;
         const startOff = Math.random() * 1.2;
         const src1 = oCtx.createBufferSource();
         src1.buffer = nb;
         const bp1 = oCtx.createBiquadFilter();
         bp1.type = "bandpass";
-        bp1.frequency.setValueAtTime(2700 * alt, t);
-        bp1.Q.setValueAtTime(3.2, t);
+        bp1.frequency.setValueAtTime(2400 * alt, t);
+        bp1.Q.setValueAtTime(2.0, t);
         const g1 = oCtx.createGain();
-        g1.gain.setValueAtTime(0.72 * vol, t);
-        g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.009);
+        g1.gain.setValueAtTime(1.35 * vol, t);
+        g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.016);
         src1.connect(bp1); bp1.connect(g1); g1.connect(out);
-        src1.start(t, startOff, 0.015);
+        src1.start(t, startOff, 0.025);
 
         const src2 = oCtx.createBufferSource();
         src2.buffer = nb;
         const bp2 = oCtx.createBiquadFilter();
         bp2.type = "bandpass";
-        bp2.frequency.setValueAtTime(920 * alt, t);
-        bp2.Q.setValueAtTime(4.2, t);
+        bp2.frequency.setValueAtTime(900 * alt, t);
+        bp2.Q.setValueAtTime(2.5, t);
         const g2 = oCtx.createGain();
-        g2.gain.setValueAtTime(0.45 * vol, t);
-        g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.018);
+        g2.gain.setValueAtTime(1.05 * vol, t);
+        g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.026);
         src2.connect(bp2); bp2.connect(g2); g2.connect(out);
-        src2.start(t, (startOff + 0.4) % 1.4, 0.025);
+        src2.start(t, (startOff + 0.4) % 1.4, 0.035);
         return;
       }
       if (ev.type === "zoom-whoosh") {
@@ -5430,22 +5440,22 @@
         src.buffer = nb;
         const lp = oCtx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.Q.setValueAtTime(1.1, t);
+        lp.Q.setValueAtTime(1.2, t);
         if (ev.dir === "in") {
-          lp.frequency.setValueAtTime(160, t);
-          lp.frequency.exponentialRampToValueAtTime(1150, t + peakT);
-          lp.frequency.exponentialRampToValueAtTime(240, t + d);
+          lp.frequency.setValueAtTime(180, t);
+          lp.frequency.exponentialRampToValueAtTime(1350, t + peakT);
+          lp.frequency.exponentialRampToValueAtTime(260, t + d);
         } else {
-          lp.frequency.setValueAtTime(980, t);
-          lp.frequency.exponentialRampToValueAtTime(520, t + peakT);
-          lp.frequency.exponentialRampToValueAtTime(150, t + d);
+          lp.frequency.setValueAtTime(1150, t);
+          lp.frequency.exponentialRampToValueAtTime(560, t + peakT);
+          lp.frequency.exponentialRampToValueAtTime(160, t + d);
         }
         const hp = oCtx.createBiquadFilter();
         hp.type = "highpass";
         hp.frequency.setValueAtTime(75, t);
         const g = oCtx.createGain();
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.58 * vol, t + peakT);
+        g.gain.exponentialRampToValueAtTime(0.95 * vol, t + peakT);
         g.gain.exponentialRampToValueAtTime(0.0001, t + d);
         src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(out);
         src.start(t, Math.random() * 0.8, d + 0.04);
@@ -5454,37 +5464,37 @@
       if (ev.type === "zoom-beat") {
         const sub = oCtx.createOscillator();
         sub.type = "sine";
-        sub.frequency.setValueAtTime(102, t);
-        sub.frequency.exponentialRampToValueAtTime(44, t + 0.11);
+        sub.frequency.setValueAtTime(110, t);
+        sub.frequency.exponentialRampToValueAtTime(46, t + 0.12);
         const lp = oCtx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.setValueAtTime(210, t);
+        lp.frequency.setValueAtTime(240, t);
         const sg = oCtx.createGain();
         sg.gain.setValueAtTime(0.0001, t);
-        sg.gain.linearRampToValueAtTime(0.62 * vol, t + 0.005);
-        sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+        sg.gain.linearRampToValueAtTime(0.85 * vol, t + 0.005);
+        sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
         sub.connect(lp); lp.connect(sg); sg.connect(out);
-        sub.start(t); sub.stop(t + 0.19);
+        sub.start(t); sub.stop(t + 0.21);
 
         const src = oCtx.createBufferSource();
         src.buffer = nb;
         const bp = oCtx.createBiquadFilter();
         bp.type = "bandpass";
-        bp.frequency.setValueAtTime(680, t);
-        bp.Q.setValueAtTime(1.1, t);
+        bp.frequency.setValueAtTime(720, t);
+        bp.Q.setValueAtTime(1.0, t);
         const ng = oCtx.createGain();
-        ng.gain.setValueAtTime(0.28 * vol, t);
-        ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.016);
+        ng.gain.setValueAtTime(0.65 * vol, t);
+        ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
         src.connect(bp); bp.connect(ng); ng.connect(out);
-        src.start(t, Math.random() * 1.2, 0.025);
+        src.start(t, Math.random() * 1.2, 0.03);
         return;
       }
       if (ev.type === "zoom-shutter") {
         const startOff = Math.random() * 1.2;
         const parts = [
-          { offset: 0, freq: 1850, q: 1.8, dur: 0.015, amp: 0.56 },
-          { offset: 0.002, freq: 340, q: 1.0, dur: 0.022, amp: 0.34 },
-          { offset: 0.032, freq: 3000, q: 2.1, dur: 0.013, amp: 0.42 }
+          { offset: 0, freq: 1850, q: 1.4, dur: 0.022, amp: 1.15 },
+          { offset: 0.002, freq: 380, q: 0.9, dur: 0.028, amp: 0.78 },
+          { offset: 0.034, freq: 3000, q: 1.6, dur: 0.018, amp: 0.92 }
         ];
         for (let i = 0; i < parts.length; i++) {
           const p = parts[i];
@@ -5499,7 +5509,7 @@
           g.gain.setValueAtTime(p.amp * vol, pt);
           g.gain.exponentialRampToValueAtTime(0.0001, pt + p.dur);
           src.connect(f); f.connect(g); g.connect(out);
-          src.start(pt, (startOff + i * 0.25) % 1.4, p.dur + 0.01);
+          src.start(pt, (startOff + i * 0.25) % 1.4, p.dur + 0.015);
         }
       }
     }
@@ -5529,12 +5539,14 @@
     }
 
     async function pickWebCodecsAudioConfig() {
-      if (typeof AudioEncoder === "undefined" || typeof AudioData === "undefined" || typeof OfflineAudioContext === "undefined") {
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (typeof AudioEncoder === "undefined" || typeof AudioData === "undefined" || !OAC) {
         return null;
       }
       const candidates = [
-        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 } },
-        { muxCodec: "opus", config: { codec: "opus", sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 } }
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 192000, aac: { format: "aac" } } },
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 } },
+        { muxCodec: "opus", config: { codec: "opus", sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 } }
       ];
       for (const item of candidates) {
         try {
@@ -5767,14 +5779,16 @@
         await videoEncoder.flush();
         videoEncoder.close();
 
-        // Render and encode exact offline audio track if enabled
+        // Render and encode exact offline stereo audio track if enabled
         if (aChoice && sfxEvents.length > 0) {
           setExportProgressUI(93, "2/2 단계 · 효과음 오디오 합성 및 인코딩 중...", false);
           await new Promise((r) => setTimeout(r, 0));
 
+          const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
           const sr = aChoice.config.sampleRate;
+          const numCh = aChoice.config.numberOfChannels || 2;
           const totalSamples = Math.max(sr, Math.ceil((totalDurMs / 1000 + 0.35) * sr));
-          const oCtx = new OfflineAudioContext(1, totalSamples, sr);
+          const oCtx = new OAC(numCh, totalSamples, sr);
           const nb = createPinkNoiseBufferForCtx(oCtx);
 
           let offlineFlipBuf = null;
@@ -5783,7 +5797,17 @@
               const resp = await fetch("flip.mp3");
               const arr = await resp.arrayBuffer();
               offlineFlipBuf = await oCtx.decodeAudioData(arr);
-            } catch (e) {}
+            } catch (e) {
+              if (flipBuffer) {
+                try {
+                  const copy = oCtx.createBuffer(flipBuffer.numberOfChannels, flipBuffer.length, flipBuffer.sampleRate);
+                  for (let ch = 0; ch < flipBuffer.numberOfChannels; ch++) {
+                    copy.copyToChannel(flipBuffer.getChannelData(ch), ch);
+                  }
+                  offlineFlipBuf = copy;
+                } catch (e2) {}
+              }
+            }
           }
 
           const vol = Math.max(0.05, Math.min(1, (isZoom ? state.zoomSfxVol : state.flipSfxVol) / 100));
@@ -5792,27 +5816,34 @@
           }
 
           const renderedBuf = await oCtx.startRendering();
-          const pcm = renderedBuf.getChannelData(0);
+          const ch0 = renderedBuf.getChannelData(0);
+          const ch1 = renderedBuf.numberOfChannels > 1 ? renderedBuf.getChannelData(1) : ch0;
 
           let audioErr = null;
+          let audioChunksAdded = 0;
           const audioEncoder = new AudioEncoder({
-            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+            output: (chunk, meta) => {
+              audioChunksAdded++;
+              muxer.addAudioChunk(chunk, meta);
+            },
             error: (e) => { audioErr = e; }
           });
           audioEncoder.configure(aChoice.config);
 
           const chunkSize = 4096;
-          for (let offset = 0; offset < pcm.length; offset += chunkSize) {
+          for (let offset = 0; offset < ch0.length; offset += chunkSize) {
             if (audioErr) break;
-            const len = Math.min(chunkSize, pcm.length - offset);
-            const slice = pcm.subarray(offset, offset + len);
+            const len = Math.min(chunkSize, ch0.length - offset);
+            const planar = new Float32Array(len * numCh);
+            planar.set(ch0.subarray(offset, offset + len), 0);
+            if (numCh > 1) planar.set(ch1.subarray(offset, offset + len), len);
             const ad = new AudioData({
-              format: "f32",
+              format: "f32-planar",
               sampleRate: sr,
               numberOfFrames: len,
-              numberOfChannels: 1,
+              numberOfChannels: numCh,
               timestamp: Math.round((offset / sr) * 1000000),
-              data: slice
+              data: planar
             });
             audioEncoder.encode(ad);
             ad.close();
@@ -5820,6 +5851,7 @@
           await audioEncoder.flush();
           audioEncoder.close();
           if (audioErr) throw audioErr;
+          if (audioChunksAdded === 0) throw new Error("AudioEncoder produced no chunks");
         }
 
         setExportProgressUI(98, "2/2 단계 · MP4 파일 저장 준비 중...", false);
