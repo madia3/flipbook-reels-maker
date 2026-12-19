@@ -460,6 +460,54 @@
       color: #fff;
       z-index: 2;
     }
+    .export-status-box {
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+    }
+    .export-status-box.show {
+      display: flex;
+    }
+    .export-notice {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .export-phase-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .export-pct {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .export-bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .export-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), #ff8a65);
+      transition: width 0.16s ease, background 0.25s ease;
+    }
+    .export-bar-fill.done {
+      background: linear-gradient(90deg, #10b981, #34d399);
+    }
     .drag-ghost {
       position: fixed;
       z-index: 10000;
@@ -648,6 +696,19 @@
         <button class="btn-dark" id="exportBtn" style="grid-column: 1 / -1;">🎬 동영상 저장</button>
       </div>
 
+      <div class="export-status-box" id="exportStatusBox">
+        <div class="export-notice" id="exportNotice">
+          🎬 영상을 한 번 재생하며 화면을 녹화한 뒤, 인코딩·저장에 잠시 시간이 걸려요. 완료될 때까지 창을 닫지 말아 주세요.
+        </div>
+        <div class="export-phase-head">
+          <span id="exportPhaseText">1/2 단계 · 화면 녹화 준비 중...</span>
+          <span class="export-pct" id="exportPctText">0%</span>
+        </div>
+        <div class="export-bar-track">
+          <div class="export-bar-fill" id="exportBarFill"></div>
+        </div>
+      </div>
+
       <a class="download-ready" id="downloadLink" download="flipbook-reels.webm">⬇ 영상 파일 다시 저장하기</a>
       <div class="status-msg" id="statusMsg"></div>
     </div>
@@ -678,6 +739,20 @@
           <button class="btn-secondary" id="caseFlipXBtn">↔ 좌우 반전</button>
           <button class="btn-secondary" id="caseFlipYBtn">↕ 상하 반전</button>
           <button class="btn-secondary" id="caseResetRotBtn">↺ 각도 0°</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);font-weight:700;margin-top:2px;">효과음 (영상 저장에도 포함)</div>
+        <div class="seg" id="flipSfxSeg" style="grid-template-columns:repeat(2,1fr);">
+          <button data-fsfx="off" style="font-size:12px;padding:8px 4px;">🔇 없음</button>
+          <button data-fsfx="classic" class="active" style="font-size:12px;padding:8px 4px;">🎞️ 기본 플립</button>
+          <button data-fsfx="paper" style="font-size:12px;padding:8px 4px;">📄 종이 넘김</button>
+          <button data-fsfx="tick" style="font-size:12px;padding:8px 4px;">⚙️ 태엽 틱톡</button>
+        </div>
+        <div id="flipSfxVolWrap" class="speed-bar">
+          <div class="speed-bar-head">
+            <span>효과음 볼륨</span>
+            <span class="speed-val" id="flipSfxVolLabel">85%</span>
+          </div>
+          <input type="range" id="flipSfxVolRange" min="10" max="100" step="5" value="85" />
         </div>
         <label class="toggle-row">
           <span>하단 페이지 표시 (01 / 05)</span>
@@ -994,10 +1069,15 @@
     const savedTitle = localStorage.getItem("flip_title");
     const savedZoomHold = localStorage.getItem("iz_hold");
     const savedZoomSfxVol = localStorage.getItem("iz_sfx_vol");
+    const savedFlipSfxVol = localStorage.getItem("flip_sfx_vol");
     let state = {
       mode: TEMPLATES.some((t) => t.id === savedMode) ? savedMode : "flipbook",
       theme: CASES[localStorage.getItem("flip_theme")] ? localStorage.getItem("flip_theme") : "blue",
       speed: Number(localStorage.getItem("flip_speed")) || 260,
+      flipSfx: ["off", "classic", "paper", "tick"].includes(localStorage.getItem("flip_sfx")) ? localStorage.getItem("flip_sfx") : "classic",
+      flipSfxVol: savedFlipSfxVol !== null && !Number.isNaN(Number(savedFlipSfxVol))
+        ? Math.max(10, Math.min(100, Number(savedFlipSfxVol)))
+        : 85,
       zoomDuration: Number(localStorage.getItem("iz_duration")) || 1400,
       zoomHold: savedZoomHold !== null && !Number.isNaN(Number(savedZoomHold))
         ? Math.max(0, Math.min(1500, Number(savedZoomHold)))
@@ -1159,20 +1239,116 @@
       }
     }
 
-    function playClick() {
+    function playFlipPaper(vol) {
+      if (!audioCtx || audioCtx.state !== "running") return;
+      const out = ensureAudioGraph();
+      const nb = getNoiseBuffer();
+      if (!out || !nb) return;
+      const now = audioCtx.currentTime;
+
+      // Crisp PVC/paper card flick
+      const src = audioCtx.createBufferSource();
+      src.buffer = nb;
+      const f = audioCtx.createBiquadFilter();
+      f.type = "bandpass";
+      f.frequency.setValueAtTime(1900, now);
+      f.frequency.exponentialRampToValueAtTime(720, now + 0.055);
+      f.Q.setValueAtTime(1.2, now);
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.45 * vol, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+      src.connect(f);
+      f.connect(g);
+      g.connect(out);
+      src.start(now);
+      src.stop(now + 0.075);
+
+      // Soft card slap thud
+      const osc = audioCtx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(220, now + 0.012);
+      osc.frequency.exponentialRampToValueAtTime(78, now + 0.052);
+      const og = audioCtx.createGain();
+      og.gain.setValueAtTime(0.20 * vol, now + 0.012);
+      og.gain.exponentialRampToValueAtTime(0.0001, now + 0.058);
+      osc.connect(og);
+      og.connect(out);
+      osc.start(now + 0.012);
+      osc.stop(now + 0.065);
+    }
+
+    let flipTickToggle = 0;
+    function playFlipTick(vol) {
+      if (!audioCtx || audioCtx.state !== "running") return;
+      const out = ensureAudioGraph();
+      const nb = getNoiseBuffer();
+      if (!out || !nb) return;
+      const now = audioCtx.currentTime;
+      const alt = (flipTickToggle++ % 2 === 0) ? 1.0 : 0.92;
+
+      // Crisp mechanical ratchet click
+      const osc = audioCtx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(1150 * alt, now);
+      osc.frequency.exponentialRampToValueAtTime(290 * alt, now + 0.022);
+      const og = audioCtx.createGain();
+      og.gain.setValueAtTime(0.42 * vol, now);
+      og.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
+      osc.connect(og);
+      og.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.032);
+
+      // Tiny metallic snap transient
+      const src = audioCtx.createBufferSource();
+      src.buffer = nb;
+      const hp = audioCtx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(3200, now);
+      const ng = audioCtx.createGain();
+      ng.gain.setValueAtTime(0.24 * vol, now);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
+      src.connect(hp);
+      hp.connect(ng);
+      ng.connect(out);
+      src.start(now);
+      src.stop(now + 0.022);
+    }
+
+    function playClick(overrideType) {
+      const sfx = overrideType || state.flipSfx;
+      if (!sfx || sfx === "off") return;
       try {
         initWebAudio();
         keepPlaybackAudioAlive(900);
+        const vol = Math.max(0.05, Math.min(1, state.flipSfxVol / 100));
+        if (sfx === "paper" || sfx === "tick") {
+          const fire = () => {
+            if (sfx === "paper") playFlipPaper(vol);
+            else playFlipTick(vol);
+          };
+          if (audioCtx && audioCtx.state === "running") {
+            fire();
+          } else if (audioCtx && audioCtx.state === "suspended") {
+            audioCtx.resume().then(fire).catch(() => {});
+          }
+          return;
+        }
         if (audioCtx && audioCtx.state === "running" && flipBuffer) {
           const out = ensureAudioGraph() || audioCtx.destination;
           const src = audioCtx.createBufferSource();
           src.buffer = flipBuffer;
-          src.connect(out);
+          const g = audioCtx.createGain();
+          g.gain.value = vol;
+          src.connect(g);
+          g.connect(out);
           src.start(0);
           return;
         }
         const a = audioPool[audioIdx];
         audioIdx = (audioIdx + 1) % audioPool.length;
+        a.volume = vol;
         a.currentTime = 0;
         a.play().catch(() => {});
       } catch (e) {}
@@ -2426,16 +2602,57 @@
     const stopBtn = document.getElementById("stopBtn");
     const progressFill = document.getElementById("progressFill");
     const progressLabel = document.getElementById("progressLabel");
+    const exportStatusBox = document.getElementById("exportStatusBox");
+    const exportNotice = document.getElementById("exportNotice");
+    const exportPhaseText = document.getElementById("exportPhaseText");
+    const exportPctText = document.getElementById("exportPctText");
+    const exportBarFill = document.getElementById("exportBarFill");
     const addFileInput = document.getElementById("addFileInput");
     const shuffleBtn = document.getElementById("shuffleBtn");
     let playRafId = null;
     let activeRecorder = null;
     let exportStopTimer = null;
+    let exportEncodeTimer = null;
+    let exportCurrentPct = 0;
 
     function setProgressUI(pct, text) {
       const clamped = Math.max(0, Math.min(100, Math.round(pct)));
       if (progressFill) progressFill.style.width = `${clamped}%`;
       if (progressLabel) progressLabel.textContent = text;
+    }
+
+    function setExportProgressUI(pct, phaseLabel, isDone = false) {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      exportCurrentPct = clamped;
+      if (exportStatusBox) exportStatusBox.classList.add("show");
+      if (exportPhaseText && phaseLabel) exportPhaseText.textContent = phaseLabel;
+      if (exportPctText) exportPctText.textContent = `${clamped}%`;
+      if (exportBarFill) {
+        exportBarFill.style.width = `${clamped}%`;
+        exportBarFill.classList.toggle("done", isDone);
+      }
+      setProgressUI(clamped, `${phaseLabel || "작업 중"} · ${clamped}%`);
+    }
+
+    function stopExportEncodeTimer() {
+      if (exportEncodeTimer) {
+        clearInterval(exportEncodeTimer);
+        exportEncodeTimer = null;
+      }
+    }
+
+    function startExportEncodeProgress(phaseLabel = "2/2 단계 · 영상 인코딩 및 파일 저장 중...") {
+      stopExportEncodeTimer();
+      let cur = Math.max(88, Math.min(92, exportCurrentPct));
+      setExportProgressUI(cur, phaseLabel, false);
+      exportEncodeTimer = setInterval(() => {
+        if (!state.isExporting) {
+          stopExportEncodeTimer();
+          return;
+        }
+        cur = Math.min(98, cur + (cur < 95 ? 2 : 1));
+        setExportProgressUI(cur, phaseLabel, false);
+      }, 280);
     }
 
     const MAX_FALL_MS = 240;
@@ -2500,11 +2717,12 @@
       stopBtn.disabled = true;
       drawFrame();
       updateStripHighlight();
-      setProgressUI(0, "정지됨 · 0%");
       if (activeRecorder && activeRecorder.state === "recording") {
+        startExportEncodeProgress("2/2 단계 · 녹화 중단 후 영상 인코딩 및 저장 중...");
         activeRecorder.stop();
-        statusMsg.textContent = "녹화를 정지하고 영상을 저장하는 중이에요...";
+        statusMsg.textContent = "녹화를 정지하고 영상을 인코딩·저장하는 중이에요...";
       } else {
+        setProgressUI(0, "정지됨 · 0%");
         statusMsg.textContent = "정지했어요.";
       }
     }
@@ -2606,7 +2824,11 @@
           playZoomSfx("land");
           drawFrame();
           updateStripHighlight();
-          setProgressUI(100, `완료 · ${n} / ${n}장 (100%)`);
+          if (state.isExporting) {
+            setExportProgressUI(85, `1/2 단계 · 화면 녹화 완료 (${n} / ${n}장)`);
+          } else {
+            setProgressUI(100, `완료 · ${n} / ${n}장 (100%)`);
+          }
           onComplete && onComplete();
           return;
         }
@@ -2635,7 +2857,11 @@
 
         const pct = progress * 100;
         const displayStep = Math.min(n, Math.floor(state.zoomPos) + 1);
-        setProgressUI(pct, `${displayStep} / ${n}장 · ${Math.round(pct)}%`);
+        if (state.isExporting) {
+          setExportProgressUI(progress * 85, `1/2 단계 · 화면 녹화 중 (${displayStep} / ${n}장)`);
+        } else {
+          setProgressUI(pct, `${displayStep} / ${n}장 · ${Math.round(pct)}%`);
+        }
 
         drawFrame();
         playRafId = requestAnimationFrame(tick);
@@ -2680,7 +2906,11 @@
           if (!state.isExporting) stopBtn.disabled = true;
           drawFrame();
           updateStripHighlight();
-          setProgressUI(100, `완료 · ${n} / ${n}장 (100%)`);
+          if (state.isExporting) {
+            setExportProgressUI(85, `1/2 단계 · 화면 녹화 완료 (${n} / ${n}장)`);
+          } else {
+            setProgressUI(100, `완료 · ${n} / ${n}장 (100%)`);
+          }
           onComplete && onComplete();
           return;
         }
@@ -2711,7 +2941,11 @@
         }
 
         const pct = (elapsed / totalDur) * 100;
-        setProgressUI(pct, `${targetIdx + 1} / ${n}장 · ${Math.round(pct)}%`);
+        if (state.isExporting) {
+          setExportProgressUI((elapsed / totalDur) * 85, `1/2 단계 · 화면 녹화 중 (${targetIdx + 1} / ${n}장)`);
+        } else {
+          setProgressUI(pct, `${targetIdx + 1} / ${n}장 · ${Math.round(pct)}%`);
+        }
 
         drawFrame();
         playRafId = requestAnimationFrame(tick);
@@ -4545,7 +4779,7 @@
     };
 
     playBtn.onclick = () => {
-      if (state.mode === "flipbook" || state.zoomSfx !== "off") {
+      if ((state.mode === "flipbook" && state.flipSfx !== "off") || (state.mode === "infinite-zoom" && state.zoomSfx !== "off")) {
         initWebAudio();
         keepPlaybackAudioAlive(15000);
       }
@@ -4808,6 +5042,45 @@
       });
     }
 
+    const flipSfxVolWrap = document.getElementById("flipSfxVolWrap");
+    const flipSfxVolRange = document.getElementById("flipSfxVolRange");
+    const flipSfxVolLabel = document.getElementById("flipSfxVolLabel");
+
+    function syncFlipSfxUI() {
+      const hasSfx = state.flipSfx !== "off";
+      if (flipSfxVolWrap) flipSfxVolWrap.style.display = hasSfx ? "" : "none";
+      if (flipSfxVolRange) flipSfxVolRange.value = String(state.flipSfxVol);
+      if (flipSfxVolLabel) flipSfxVolLabel.textContent = `${state.flipSfxVol}%`;
+      document.querySelectorAll("#flipSfxSeg button").forEach((x) => {
+        x.classList.toggle("active", x.dataset.fsfx === state.flipSfx);
+      });
+    }
+    syncFlipSfxUI();
+
+    document.querySelectorAll("#flipSfxSeg button").forEach((b) => {
+      b.onclick = () => {
+        state.flipSfx = b.dataset.fsfx;
+        localStorage.setItem("flip_sfx", state.flipSfx);
+        syncFlipSfxUI();
+        if (state.flipSfx !== "off") {
+          playClick(state.flipSfx);
+        }
+      };
+    });
+
+    if (flipSfxVolRange) {
+      flipSfxVolRange.addEventListener("input", () => {
+        state.flipSfxVol = Math.max(10, Math.min(100, Number(flipSfxVolRange.value) || 85));
+        localStorage.setItem("flip_sfx_vol", String(state.flipSfxVol));
+        syncFlipSfxUI();
+      });
+      flipSfxVolRange.addEventListener("change", () => {
+        if (state.flipSfx !== "off") {
+          playClick(state.flipSfx);
+        }
+      });
+    }
+
     if (zoomBlurToggle) {
       zoomBlurToggle.checked = state.zoomBlur;
       zoomBlurToggle.addEventListener("change", () => {
@@ -4992,7 +5265,7 @@
         statusMsg.textContent = "이 기기의 브라우저에서는 직접 영상 녹화가 지원되지 않아요. 화면 녹화를 이용하시거나 PC 브라우저에서 열어 주세요!";
         return;
       }
-      const wantAudio = state.mode === "flipbook" || state.zoomSfx !== "off";
+      const wantAudio = state.mode === "flipbook" ? state.flipSfx !== "off" : state.zoomSfx !== "off";
       if (wantAudio) {
         initWebAudio();
         keepPlaybackAudioAlive(60000);
@@ -5028,7 +5301,11 @@
       exportBtn.disabled = true;
       recPill.classList.add("on");
       downloadLink.classList.remove("show");
-      statusMsg.textContent = `${canvas.width}×${canvas.height} · ${state.fps}fps 영상을 만드는 중이에요...`;
+      if (exportNotice) {
+        exportNotice.textContent = `🎬 ${canvas.width}×${canvas.height} · ${state.fps}fps 영상을 한 번 재생하며 화면을 녹화한 뒤, 인코딩·저장에 잠시 시간이 걸려요. 완료될 때까지 창을 닫지 말아 주세요.`;
+      }
+      setExportProgressUI(0, "1/2 단계 · 화면 녹화 시작 중...", false);
+      statusMsg.textContent = "영상을 한 번 재생하며 화면을 녹화하고 있어요. 녹화 후 인코딩·저장에 잠시 시간이 걸립니다.";
 
       const pixelRatio = (canvas.width * canvas.height) / (1080 * 1920);
       const fpsFactor = Math.max(0.65, Math.min(1.45, Math.pow(state.fps / 30, 0.55)));
@@ -5044,6 +5321,7 @@
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
       recorder.onstop = () => {
         activeRecorder = null;
+        stopExportEncodeTimer();
         if (exportStopTimer) { clearTimeout(exportStopTimer); exportStopTimer = null; }
         const blob = new Blob(chunks, { type: mimeType || "video/webm" });
         const url = URL.createObjectURL(blob);
@@ -5056,7 +5334,9 @@
         exportBtn.disabled = false;
         stopBtn.disabled = true;
         recPill.classList.remove("on");
-        statusMsg.textContent = `완성됐어요! (${ext.toUpperCase()} 파일, ${(blob.size / 1024 / 1024).toFixed(2)} MB)`;
+        const sizeMb = (blob.size / 1024 / 1024).toFixed(2);
+        setExportProgressUI(100, `완료 · 영상 저장됨 (${ext.toUpperCase()}, ${sizeMb} MB)`, true);
+        statusMsg.textContent = `완성됐어요! (${ext.toUpperCase()} 파일, ${sizeMb} MB)`;
       };
 
       stopBtn.disabled = false;
@@ -5067,9 +5347,14 @@
       playSequence(() => {
         const holdMs = getExportEndHoldMs();
         if (holdMs <= 0) {
+          startExportEncodeProgress("2/2 단계 · 영상 인코딩 및 파일 저장 중...");
+          statusMsg.textContent = "화면 녹화가 끝났어요. 영상 파일을 인코딩·저장하는 중이에요 (잠시만 기다려 주세요)...";
           if (recorder.state === "recording") recorder.stop();
         } else {
+          setExportProgressUI(88, "1/2 단계 · 마지막 장면 녹화 마무리 중...", false);
           exportStopTimer = setTimeout(() => {
+            startExportEncodeProgress("2/2 단계 · 영상 인코딩 및 파일 저장 중...");
+            statusMsg.textContent = "화면 녹화가 끝났어요. 영상 파일을 인코딩·저장하는 중이에요 (잠시만 기다려 주세요)...";
             if (recorder.state === "recording") recorder.stop();
           }, holdMs);
         }
