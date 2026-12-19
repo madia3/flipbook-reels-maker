@@ -5630,7 +5630,7 @@
       recPill.classList.add("on");
       downloadLink.classList.remove("show");
       if (exportNotice) {
-        exportNotice.textContent = `⚡ 고화질 WebCodecs 엔진으로 ${vConfig.width}×${vConfig.height} · ${fps}fps 영상을 1프레임씩 정밀 렌더링·인코딩해요. 완료될 때까지 창을 닫지 말아 주세요.`;
+        exportNotice.textContent = `⚡ 고화질 WebCodecs 엔진으로 ${vConfig.width}×${vConfig.height} · ${fps}fps 영상을 정밀 인코딩 중이에요. (인코딩 중에는 소리가 나지 않으며, 완성된 MP4에 효과음이 합쳐져 저장돼요)`;
       }
       setExportProgressUI(0, "1/2 단계 · 고화질 프레임 인코딩 준비 중...", false);
       statusMsg.textContent = "고화질 WebCodecs 엔진으로 프레임 단위 렌더링을 시작해요...";
@@ -5899,9 +5899,35 @@
         return;
       }
       const wantAudio = state.mode === "flipbook" ? state.flipSfx !== "off" : state.zoomSfx !== "off";
+      let recKeepAliveOsc = null;
       if (wantAudio) {
         initWebAudio();
         keepPlaybackAudioAlive(60000);
+        if (audioCtx && audioCtx.state === "suspended") {
+          try { await audioCtx.resume(); } catch (e) {}
+        }
+        // Ensure flip.mp3 is decoded into Web Audio buffer so playClick routes through mediaRecDest (not audioPool)
+        if (state.mode === "flipbook" && state.flipSfx === "classic" && audioCtx && !flipBuffer) {
+          try {
+            const resp = await fetch("flip.mp3");
+            const arr = await resp.arrayBuffer();
+            flipBuffer = await audioCtx.decodeAudioData(arr);
+          } catch (e) {}
+        }
+        // Attach an inaudible keep-alive signal so Chrome/Safari MediaRecorder never drops a quiet audio track
+        const out = ensureAudioGraph();
+        if (audioCtx && out && mediaRecDest) {
+          try {
+            const osc = audioCtx.createOscillator();
+            osc.frequency.value = 30;
+            const g = audioCtx.createGain();
+            g.gain.value = 0.00001;
+            osc.connect(g);
+            g.connect(mediaRecDest);
+            osc.start();
+            recKeepAliveOsc = osc;
+          } catch (e) {}
+        }
       }
 
       const canvasStream = canvas.captureStream(state.fps);
@@ -5967,6 +5993,10 @@
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
       recorder.onstop = () => {
         activeRecorder = null;
+        if (recKeepAliveOsc) {
+          try { recKeepAliveOsc.stop(); } catch (e) {}
+          recKeepAliveOsc = null;
+        }
         stopExportEncodeTimer();
         if (exportStopTimer) { clearTimeout(exportStopTimer); exportStopTimer = null; }
         const blob = new Blob(chunks, { type: mimeType || "video/webm" });
@@ -6007,12 +6037,17 @@
       });
     }
 
-    // Export button: try WebCodecs offline MP4 first, fall back to MediaRecorder automatically
+    // Export button: unlock audio synchronously inside user gesture, try WebCodecs MP4 first, fall back to MediaRecorder
     exportBtn.onclick = async () => {
       if (state.isExporting || state.isPlaying || isLoadingPhotos) return;
       if (state.slides.length < 2) {
         statusMsg.textContent = "사진이 최소 2장은 있어야 영상을 저장할 수 있어요.";
         return;
+      }
+      const wantAudio = state.mode === "flipbook" ? state.flipSfx !== "off" : state.zoomSfx !== "off";
+      if (wantAudio) {
+        initWebAudio();
+        keepPlaybackAudioAlive(60000);
       }
       const handledByWebCodecs = await exportWithWebCodecs();
       if (!handledByWebCodecs) {
