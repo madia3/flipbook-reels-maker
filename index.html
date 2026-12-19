@@ -5543,10 +5543,14 @@
       if (typeof AudioEncoder === "undefined" || typeof AudioData === "undefined" || !OAC) {
         return null;
       }
+      // Only use AAC-LC (mp4a.40.2) inside MP4 — Opus-in-MP4 plays silently on iOS/QuickTime/Reels!
       const candidates = [
-        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 192000, aac: { format: "aac" } } },
-        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 } },
-        { muxCodec: "opus", config: { codec: "opus", sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 } }
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, aac: { format: "aac" } } },
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 } },
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 44100, numberOfChannels: 2, bitrate: 128000, aac: { format: "aac" } } },
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 } },
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 96000, aac: { format: "aac" } } },
+        { muxCodec: "aac", config: { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 96000 } }
       ];
       for (const item of candidates) {
         try {
@@ -5555,6 +5559,14 @@
         } catch (e) {}
       }
       return null;
+    }
+
+    function buildAacAudioSpecificConfig(sampleRate, channels) {
+      // ISO/IEC 14496-3 AudioSpecificConfig for AAC-LC (objectType = 2)
+      const srIdx = sampleRate === 44100 ? 4 : 3; // 3 = 48000Hz, 4 = 44100Hz
+      const b0 = (2 << 3) | (srIdx >> 1);
+      const b1 = ((srIdx & 1) << 7) | ((channels & 0x0f) << 3);
+      return new Uint8Array([b0, b1]);
     }
 
     let exportCancelRequested = false;
@@ -5819,12 +5831,34 @@
           const ch0 = renderedBuf.getChannelData(0);
           const ch1 = renderedBuf.numberOfChannels > 1 ? renderedBuf.getChannelData(1) : ch0;
 
+          // Verify offline render actually produced audible samples
+          let peak = 0;
+          for (let i = 0; i < ch0.length; i += 8) {
+            const v = Math.abs(ch0[i]);
+            if (v > peak) peak = v;
+          }
+          if (peak < 0.0005) throw new Error("Offline rendered audio was silent");
+
           let audioErr = null;
           let audioChunksAdded = 0;
+          const fallbackDesc = buildAacAudioSpecificConfig(sr, numCh);
           const audioEncoder = new AudioEncoder({
             output: (chunk, meta) => {
+              let outMeta = meta;
+              if (audioChunksAdded === 0 && (!meta || !meta.decoderConfig || !meta.decoderConfig.description)) {
+                outMeta = {
+                  ...(meta || {}),
+                  decoderConfig: {
+                    ...((meta && meta.decoderConfig) || {}),
+                    codec: aChoice.config.codec,
+                    sampleRate: sr,
+                    numberOfChannels: numCh,
+                    description: fallbackDesc
+                  }
+                };
+              }
               audioChunksAdded++;
-              muxer.addAudioChunk(chunk, meta);
+              muxer.addAudioChunk(chunk, outMeta);
             },
             error: (e) => { audioErr = e; }
           });
@@ -5871,8 +5905,9 @@
         stopBtn.disabled = true;
         recPill.classList.remove("on");
         const sizeMb = (blob.size / 1024 / 1024).toFixed(2);
-        setExportProgressUI(100, `완료 · 고화질 MP4 저장됨 (${sizeMb} MB)`, true);
-        statusMsg.textContent = `완성됐어요! (WebCodecs 고화질 MP4, ${sizeMb} MB)`;
+        const audioTag = (aChoice && sfxEvents.length > 0) ? " · AAC 소리 포함" : "";
+        setExportProgressUI(100, `완료 · 고화질 MP4 저장됨${audioTag} (${sizeMb} MB)`, true);
+        statusMsg.textContent = `완성됐어요! (WebCodecs 고화질 MP4${audioTag}, ${sizeMb} MB)`;
         return true;
       } catch (err) {
         try { videoEncoder.close(); } catch (e) {}
