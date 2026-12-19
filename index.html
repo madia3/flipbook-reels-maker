@@ -1207,11 +1207,21 @@
     function getNoiseBuffer() {
       if (!audioCtx) return null;
       if (noiseBuffer && noiseBuffer.sampleRate === audioCtx.sampleRate) return noiseBuffer;
-      const len = Math.floor(audioCtx.sampleRate * 1.6);
+      // Paul Kellet pink noise filter: warm, airy, natural spectrum without harsh white-noise hiss
+      const len = Math.floor(audioCtx.sampleRate * 2.0);
       const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
       const data = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
       for (let i = 0; i < len; i++) {
-        data[i] = Math.random() * 2 - 1;
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        b6 = w * 0.115926;
       }
       noiseBuffer = buf;
       return buf;
@@ -1245,37 +1255,43 @@
       const nb = getNoiseBuffer();
       if (!out || !nb) return;
       const now = audioCtx.currentTime;
+      const jitter = 0.92 + Math.random() * 0.16;
+      const startOff = Math.random() * 1.2;
 
-      // Crisp PVC/paper card flick
-      const src = audioCtx.createBufferSource();
-      src.buffer = nb;
-      const f = audioCtx.createBiquadFilter();
-      f.type = "bandpass";
-      f.frequency.setValueAtTime(1900, now);
-      f.frequency.exponentialRampToValueAtTime(720, now + 0.055);
-      f.Q.setValueAtTime(1.2, now);
-      const g = audioCtx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.45 * vol, now + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
-      src.connect(f);
-      f.connect(g);
-      g.connect(out);
-      src.start(now);
-      src.stop(now + 0.075);
+      // 1) Crisp paper/PVC card edge brush (no synth oscillator)
+      const src1 = audioCtx.createBufferSource();
+      src1.buffer = nb;
+      const hp = audioCtx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(950 * jitter, now);
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(4200 * jitter, now);
+      const g1 = audioCtx.createGain();
+      g1.gain.setValueAtTime(0.0001, now);
+      g1.gain.linearRampToValueAtTime(0.55 * vol, now + 0.004);
+      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+      src1.connect(hp);
+      hp.connect(lp);
+      lp.connect(g1);
+      g1.connect(out);
+      src1.start(now, startOff, 0.04);
 
-      // Soft card slap thud
-      const osc = audioCtx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(220, now + 0.012);
-      osc.frequency.exponentialRampToValueAtTime(78, now + 0.052);
-      const og = audioCtx.createGain();
-      og.gain.setValueAtTime(0.20 * vol, now + 0.012);
-      og.gain.exponentialRampToValueAtTime(0.0001, now + 0.058);
-      osc.connect(og);
-      og.connect(out);
-      osc.start(now + 0.012);
-      osc.stop(now + 0.065);
+      // 2) Soft card landing slap against the deck
+      const src2 = audioCtx.createBufferSource();
+      src2.buffer = nb;
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(480 * jitter, now + 0.011);
+      bp.Q.setValueAtTime(0.85, now + 0.011);
+      const g2 = audioCtx.createGain();
+      g2.gain.setValueAtTime(0.0001, now + 0.011);
+      g2.gain.linearRampToValueAtTime(0.42 * vol, now + 0.015);
+      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+      src2.connect(bp);
+      bp.connect(g2);
+      g2.connect(out);
+      src2.start(now + 0.011, (startOff + 0.3) % 1.4, 0.05);
     }
 
     let flipTickToggle = 0;
@@ -1285,35 +1301,38 @@
       const nb = getNoiseBuffer();
       if (!out || !nb) return;
       const now = audioCtx.currentTime;
-      const alt = (flipTickToggle++ % 2 === 0) ? 1.0 : 0.92;
+      const alt = (flipTickToggle++ % 2 === 0) ? 1.03 : 0.95;
+      const startOff = Math.random() * 1.2;
 
-      // Crisp mechanical ratchet click
-      const osc = audioCtx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(1150 * alt, now);
-      osc.frequency.exponentialRampToValueAtTime(290 * alt, now + 0.022);
-      const og = audioCtx.createGain();
-      og.gain.setValueAtTime(0.42 * vol, now);
-      og.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
-      osc.connect(og);
-      og.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.032);
+      // 1) Ultra-short physical plastic/metal ratchet click (impulse-like filtered noise)
+      const src1 = audioCtx.createBufferSource();
+      src1.buffer = nb;
+      const bp1 = audioCtx.createBiquadFilter();
+      bp1.type = "bandpass";
+      bp1.frequency.setValueAtTime(2700 * alt, now);
+      bp1.Q.setValueAtTime(3.2, now);
+      const g1 = audioCtx.createGain();
+      g1.gain.setValueAtTime(0.72 * vol, now);
+      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.009);
+      src1.connect(bp1);
+      bp1.connect(g1);
+      g1.connect(out);
+      src1.start(now, startOff, 0.015);
 
-      // Tiny metallic snap transient
-      const src = audioCtx.createBufferSource();
-      src.buffer = nb;
-      const hp = audioCtx.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.setValueAtTime(3200, now);
-      const ng = audioCtx.createGain();
-      ng.gain.setValueAtTime(0.24 * vol, now);
-      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
-      src.connect(hp);
-      hp.connect(ng);
-      ng.connect(out);
-      src.start(now);
-      src.stop(now + 0.022);
+      // 2) Subtle toy-case body tap resonance
+      const src2 = audioCtx.createBufferSource();
+      src2.buffer = nb;
+      const bp2 = audioCtx.createBiquadFilter();
+      bp2.type = "bandpass";
+      bp2.frequency.setValueAtTime(920 * alt, now);
+      bp2.Q.setValueAtTime(4.2, now);
+      const g2 = audioCtx.createGain();
+      g2.gain.setValueAtTime(0.45 * vol, now);
+      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+      src2.connect(bp2);
+      bp2.connect(g2);
+      g2.connect(out);
+      src2.start(now, (startOff + 0.4) % 1.4, 0.025);
     }
 
     function playClick(overrideType) {
@@ -1339,6 +1358,7 @@
           const out = ensureAudioGraph() || audioCtx.destination;
           const src = audioCtx.createBufferSource();
           src.buffer = flipBuffer;
+          src.playbackRate.value = 0.96 + Math.random() * 0.08;
           const g = audioCtx.createGain();
           g.gain.value = vol;
           src.connect(g);
@@ -1360,85 +1380,82 @@
       const nb = getNoiseBuffer();
       if (!out || !nb) return;
       const now = audioCtx.currentTime;
-      const d = Math.max(0.22, Math.min(0.75, durSec * 0.55));
-      const gainLevel = 0.42 * vol;
+      const d = Math.max(0.28, Math.min(0.95, durSec * 0.72));
+      const peakT = d * 0.5;
+      const startOff = Math.random() * 0.8;
 
-      // Filtered noise air sweep
+      // Pure warm pink-noise cinema air swell (no sci-fi sine glide)
       const src = audioCtx.createBufferSource();
       src.buffer = nb;
-      const filter = audioCtx.createBiquadFilter();
-      filter.type = "bandpass";
-      filter.Q.setValueAtTime(2.2, now);
+
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.Q.setValueAtTime(1.1, now);
       if (dir === "in") {
-        filter.frequency.setValueAtTime(220, now);
-        filter.frequency.exponentialRampToValueAtTime(1650, now + d * 0.62);
-        filter.frequency.exponentialRampToValueAtTime(520, now + d);
+        lp.frequency.setValueAtTime(160, now);
+        lp.frequency.exponentialRampToValueAtTime(1150, now + peakT);
+        lp.frequency.exponentialRampToValueAtTime(240, now + d);
       } else {
-        filter.frequency.setValueAtTime(1550, now);
-        filter.frequency.exponentialRampToValueAtTime(250, now + d);
+        lp.frequency.setValueAtTime(980, now);
+        lp.frequency.exponentialRampToValueAtTime(520, now + peakT);
+        lp.frequency.exponentialRampToValueAtTime(150, now + d);
       }
+
+      const hp = audioCtx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(75, now);
+
       const g = audioCtx.createGain();
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(gainLevel, now + d * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.58 * vol, now + peakT);
       g.gain.exponentialRampToValueAtTime(0.0001, now + d);
-      src.connect(filter);
-      filter.connect(g);
-      g.connect(out);
-      src.start(now);
-      src.stop(now + d + 0.03);
 
-      // Subtle low pitch glide for cinematic weight
-      const osc = audioCtx.createOscillator();
-      osc.type = "sine";
-      const og = audioCtx.createGain();
-      if (dir === "in") {
-        osc.frequency.setValueAtTime(85, now);
-        osc.frequency.exponentialRampToValueAtTime(145, now + d);
-      } else {
-        osc.frequency.setValueAtTime(140, now);
-        osc.frequency.exponentialRampToValueAtTime(62, now + d);
-      }
-      og.gain.setValueAtTime(0.0001, now);
-      og.gain.linearRampToValueAtTime(0.22 * vol, now + d * 0.25);
-      og.gain.exponentialRampToValueAtTime(0.0001, now + d);
-      osc.connect(og);
-      og.connect(out);
-      osc.start(now);
-      osc.stop(now + d + 0.03);
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      src.start(now, startOff, d + 0.04);
     }
 
     function playZoomBeat(vol) {
       if (!audioCtx || audioCtx.state !== "running") return;
       const out = ensureAudioGraph();
-      if (!out) return;
+      const nb = getNoiseBuffer();
+      if (!out || !nb) return;
       const now = audioCtx.currentTime;
 
-      // Deep 808-style bass impact
+      // Tight, warm cinema kick/thump
       const sub = audioCtx.createOscillator();
       sub.type = "sine";
-      sub.frequency.setValueAtTime(145, now);
-      sub.frequency.exponentialRampToValueAtTime(42, now + 0.19);
+      sub.frequency.setValueAtTime(102, now);
+      sub.frequency.exponentialRampToValueAtTime(44, now + 0.11);
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(210, now);
       const sg = audioCtx.createGain();
       sg.gain.setValueAtTime(0.0001, now);
-      sg.gain.linearRampToValueAtTime(0.68 * vol, now + 0.008);
-      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-      sub.connect(sg);
+      sg.gain.linearRampToValueAtTime(0.62 * vol, now + 0.005);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+      sub.connect(lp);
+      lp.connect(sg);
       sg.connect(out);
       sub.start(now);
-      sub.stop(now + 0.26);
+      sub.stop(now + 0.19);
 
-      // Punchy attack transient
-      const punch = audioCtx.createOscillator();
-      punch.type = "triangle";
-      punch.frequency.setValueAtTime(280, now);
-      punch.frequency.exponentialRampToValueAtTime(75, now + 0.04);
-      const pg = audioCtx.createGain();
-      pg.gain.setValueAtTime(0.32 * vol, now);
-      pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-      punch.connect(pg);
-      pg.connect(out);
-      punch.start(now);
-      punch.stop(now + 0.06);
+      // Soft felt beater transient (warm pink noise)
+      const src = audioCtx.createBufferSource();
+      src.buffer = nb;
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(680, now);
+      bp.Q.setValueAtTime(1.1, now);
+      const ng = audioCtx.createGain();
+      ng.gain.setValueAtTime(0.28 * vol, now);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      src.start(now, Math.random() * 1.2, 0.025);
     }
 
     function playZoomShutter(vol) {
@@ -1447,42 +1464,31 @@
       const nb = getNoiseBuffer();
       if (!out || !nb) return;
       const now = audioCtx.currentTime;
+      const startOff = Math.random() * 1.2;
 
-      // Two-curtain mechanical camera shutter click
-      const clicks = [
-        { offset: 0, freq: 2400, dur: 0.026, amp: 0.42 },
-        { offset: 0.038, freq: 3400, dur: 0.022, amp: 0.30 }
+      // Realistic DSLR two-curtain mechanical shutter (pure filtered acoustic transients)
+      const parts = [
+        { offset: 0, freq: 1850, q: 1.8, dur: 0.015, amp: 0.56 },
+        { offset: 0.002, freq: 340, q: 1.0, dur: 0.022, amp: 0.34 },
+        { offset: 0.032, freq: 3000, q: 2.1, dur: 0.013, amp: 0.42 }
       ];
-      for (const c of clicks) {
-        const t = now + c.offset;
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        const t = now + p.offset;
         const src = audioCtx.createBufferSource();
         src.buffer = nb;
         const f = audioCtx.createBiquadFilter();
         f.type = "bandpass";
-        f.frequency.setValueAtTime(c.freq, t);
-        f.Q.setValueAtTime(1.5, t);
+        f.frequency.setValueAtTime(p.freq, t);
+        f.Q.setValueAtTime(p.q, t);
         const g = audioCtx.createGain();
-        g.gain.setValueAtTime(c.amp * vol, t);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + c.dur);
+        g.gain.setValueAtTime(p.amp * vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + p.dur);
         src.connect(f);
         f.connect(g);
         g.connect(out);
-        src.start(t);
-        src.stop(t + c.dur + 0.01);
+        src.start(t, (startOff + i * 0.25) % 1.4, p.dur + 0.01);
       }
-
-      // Subtle camera body resonance
-      const body = audioCtx.createOscillator();
-      body.type = "triangle";
-      body.frequency.setValueAtTime(520, now);
-      body.frequency.exponentialRampToValueAtTime(150, now + 0.028);
-      const bg = audioCtx.createGain();
-      bg.gain.setValueAtTime(0.18 * vol, now);
-      bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
-      body.connect(bg);
-      bg.connect(out);
-      body.start(now);
-      body.stop(now + 0.04);
     }
 
     function playZoomSfx(phase, overrideType) {
@@ -2102,6 +2108,8 @@
     }
 
     function drawFrame() {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       if (state.mode === "infinite-zoom") {
         drawInfiniteZoomFrame();
         drawTitleAndStickers();
@@ -2660,25 +2668,31 @@
     function buildFlipTimeline(totalSteps, speed) {
       // Physical gravity rule: card drop speed never exceeds MAX_FALL_MS (240ms).
       // Slower speeds & end-of-reel wind-down stretch the pause on the top catch pin instead of floating in mid-air.
-      const decelMultipliers = [1.35, 1.95, 2.9, 4.2];
-      const decelFloors = [0, 240, 400, 620];
-      const decelCount = totalSteps <= 1 ? 0 : Math.min(decelMultipliers.length, Math.max(1, Math.floor(totalSteps * 0.45)));
-      const decelStart = totalSteps - decelCount;
+      // Apply the wind-down curve to the inter-flip pauses (0 .. totalSteps - 2) so the final slowest beat
+      // always releases one last card cleanly instead of discarding the slowest interval on holdDur = 0.
+      const decelMultipliers = [1.3, 1.8, 2.5, 3.5, 4.6];
+      const decelFloors = [0, 200, 340, 520, 740];
+      const pauseCount = Math.max(0, totalSteps - 1);
+      const decelCount = pauseCount <= 0 ? 0 : Math.min(decelMultipliers.length, Math.max(1, Math.floor(pauseCount * 0.55)));
+      const decelStart = pauseCount - decelCount;
       const steps = [];
       let tCursor = 0;
 
       for (let i = 0; i < totalSteps; i++) {
+        const isLast = i === totalSteps - 1;
         let mult = 1;
         let floorMs = 0;
-        if (decelCount > 0 && i >= decelStart) {
+        if (!isLast && decelCount > 0 && i >= decelStart) {
           const dIdx = i - decelStart + (decelMultipliers.length - decelCount);
           mult = decelMultipliers[dIdx];
           floorMs = decelFloors[dIdx];
+        } else if (isLast && decelCount > 0) {
+          mult = decelMultipliers[decelMultipliers.length - 1];
+          floorMs = decelFloors[decelFloors.length - 1];
         }
-        const stepInterval = Math.min(1050, Math.max(floorMs, Math.round(speed * mult)));
+        const stepInterval = Math.min(1100, Math.max(floorMs, Math.round(speed * mult)));
         // Physical fall duration capped by gravity (MAX_FALL_MS)
         const flipDur = Math.min(MAX_FALL_MS, Math.max(70, Math.round(stepInterval * 0.85)));
-        const isLast = i === totalSteps - 1;
         // Remaining time is the realistic pause while the next card is held before releasing
         const holdDur = isLast ? 0 : Math.max(16, stepInterval - flipDur);
         steps.push({
@@ -3196,12 +3210,22 @@
     const thumbScratchCtx = thumbScratchCanvas.getContext("2d");
 
     const cardDecodeCanvas = document.createElement("canvas");
-    cardDecodeCanvas.width = 720;
-    cardDecodeCanvas.height = 960;
+    cardDecodeCanvas.width = 810;
+    cardDecodeCanvas.height = 1080;
     const cardDecodeCtx = cardDecodeCanvas.getContext("2d");
 
     const fullDecodeCanvas = document.createElement("canvas");
     const fullDecodeCtx = fullDecodeCanvas.getContext("2d");
+
+    function canvasToJpegBlob(cnv, quality = 0.88) {
+      return new Promise((res) => {
+        if (typeof cnv.toBlob === "function") {
+          cnv.toBlob((blob) => res(blob || null), "image/jpeg", quality);
+        } else {
+          res(null);
+        }
+      });
+    }
 
     function releaseBitmap(bm) {
       if (bm && typeof bm.close === "function") {
@@ -3269,7 +3293,7 @@
         const im = new Image();
         im.onload = () => res(im);
         im.onerror = () => res(null);
-        im.src = cnv.toDataURL("image/jpeg", 0.88);
+        im.src = cnv.toDataURL("image/jpeg", 0.9);
       });
     }
 
@@ -3281,7 +3305,8 @@
       const protectedSet = new Set();
       if (n > 0) {
         const center = state.mode === "infinite-zoom" ? Math.floor(state.zoomPos) : state.idx;
-        for (let d = -2; d <= 10; d++) {
+        const ahead = kind === "full" ? 10 : 16;
+        for (let d = -2; d <= ahead; d++) {
           const idx = ((center + d) % n + n) % n;
           protectedSet.add(state.slides[idx]);
         }
@@ -3303,7 +3328,7 @@
     }
 
     function ensureSlideDecoded(sl, kind = "card") {
-      if (!sl || sl.isSample || !sl.file) return Promise.resolve(sl ? (sl.fullImg || sl.img) : null);
+      if (!sl || sl.isSample || (!sl.file && !sl.cardBlob)) return Promise.resolve(sl ? (sl.fullImg || sl.img) : null);
       if (kind === "full" && sl.fullImg) {
         sl._lruTick = ++slideLruTick;
         return Promise.resolve(sl.fullImg);
@@ -3316,8 +3341,28 @@
       if (sl[inFlightKey]) return sl[inFlightKey];
 
       const promise = (async () => {
-        const { img: raw, objUrl } = await decodeSourceFromFile(sl.file);
-        if (!raw) return null;
+        // Fast off-thread decode from pre-resized 810x1080 JPEG Blob (~2ms, zero main-thread canvas copy)
+        if (kind === "card" && sl.cardBlob && typeof createImageBitmap === "function") {
+          try {
+            const bm = await createImageBitmap(sl.cardBlob);
+            releaseBitmap(sl.img);
+            sl.img = bm;
+            sl._lruTick = ++slideLruTick;
+            evictSlideCache("card");
+            return bm;
+          } catch (e) {
+            // Fall through to full decode path
+          } finally {
+            if (sl.img) sl[inFlightKey] = null;
+          }
+        }
+
+        const srcFile = (kind === "card" && sl.cardBlob) ? sl.cardBlob : sl.file;
+        const { img: raw, objUrl } = await decodeSourceFromFile(srcFile);
+        if (!raw) {
+          sl[inFlightKey] = null;
+          return null;
+        }
         try {
           let result = null;
           if (kind === "full") {
@@ -3340,8 +3385,8 @@
           } else {
             cardDecodeCtx.imageSmoothingEnabled = true;
             cardDecodeCtx.imageSmoothingQuality = "high";
-            cardDecodeCtx.clearRect(0, 0, 720, 960);
-            drawImageCover(cardDecodeCtx, raw, 0, 0, 720, 960);
+            cardDecodeCtx.clearRect(0, 0, 810, 1080);
+            drawImageCover(cardDecodeCtx, raw, 0, 0, 810, 1080);
             result = await canvasToCompactImage(cardDecodeCanvas);
             if (result) {
               releaseBitmap(sl.img);
@@ -3395,12 +3440,12 @@
 
     let prefetchQueue = [];
     let prefetchActive = 0;
-    const MAX_PREFETCH_CONCURRENCY = 2;
+    const MAX_PREFETCH_CONCURRENCY = 4;
 
     function pumpPrefetchQueue() {
       while (prefetchActive < MAX_PREFETCH_CONCURRENCY && prefetchQueue.length > 0) {
         const job = prefetchQueue.shift();
-        if (!job || !job.sl || job.sl.isSample || !job.sl.file) continue;
+        if (!job || !job.sl || job.sl.isSample || (!job.sl.file && !job.sl.cardBlob)) continue;
         if (job.kind === "full" && job.sl.fullImg) continue;
         if (job.kind === "card" && job.sl.img) continue;
         prefetchActive++;
@@ -3419,7 +3464,7 @@
       const isZoom = state.mode === "infinite-zoom";
       const kind = isZoom ? "full" : "card";
       const startOff = isZoom ? -1 : 0;
-      const endOff = isZoom ? 8 : 12;
+      const endOff = isZoom ? 10 : 16;
       prefetchQueue = [];
       for (let d = startOff; d <= endOff; d++) {
         let idx = centerIdx + d;
@@ -3429,7 +3474,7 @@
           continue;
         }
         const sl = state.slides[idx];
-        if (!sl || sl.isSample || !sl.file) continue;
+        if (!sl || sl.isSample || (!sl.file && !sl.cardBlob)) continue;
         if (kind === "full" && sl.fullImg) continue;
         if (kind === "card" && sl.img) continue;
         prefetchQueue.push({ sl, kind });
@@ -3439,9 +3484,11 @@
 
     async function preloadSlideWindow(slides, startIdx, count, kind) {
       const end = Math.min(slides.length, startIdx + count);
+      const tasks = [];
       for (let i = startIdx; i < end; i++) {
-        await ensureSlideDecoded(slides[i], kind);
+        tasks.push(ensureSlideDecoded(slides[i], kind));
       }
+      await Promise.all(tasks);
     }
 
     function nextPaint() {
@@ -3523,7 +3570,7 @@
       for (let i = 0; i < total; i++) {
         if (mySession !== loadSessionId) return;
         const f = files[i];
-        const { img: sourceImg, objUrl } = await decodeSourceFromFile(f, 240);
+        const { img: sourceImg, objUrl } = await decodeSourceFromFile(f);
         if (mySession !== loadSessionId) {
           releaseBitmap(sourceImg);
           if (objUrl) URL.revokeObjectURL(objUrl);
@@ -3536,19 +3583,32 @@
           continue;
         }
 
+        // 1) Compact thumbnail for strip + instant synchronous fallback (never blank)
         thumbScratchCtx.imageSmoothingEnabled = true;
         thumbScratchCtx.imageSmoothingQuality = "medium";
         thumbScratchCtx.clearRect(0, 0, 120, 160);
         drawImageCover(thumbScratchCtx, sourceImg, 0, 0, 120, 160);
         const thumb = thumbScratchCanvas.toDataURL("image/jpeg", 0.72);
+        const thumbImg = new Image();
+        thumbImg.src = thumb;
+
+        // 2) Pre-resized 810x1080 JPEG Blob (~85KB) so playback decodes in ~2ms off-thread with zero stutter
+        cardDecodeCtx.imageSmoothingEnabled = true;
+        cardDecodeCtx.imageSmoothingQuality = "high";
+        cardDecodeCtx.clearRect(0, 0, 810, 1080);
+        drawImageCover(cardDecodeCtx, sourceImg, 0, 0, 810, 1080);
+        const cardBlob = await canvasToJpegBlob(cardDecodeCanvas, 0.88);
+
         releaseBitmap(sourceImg);
         if (objUrl) URL.revokeObjectURL(objUrl);
+        if (mySession !== loadSessionId) return;
 
         const slide = {
           file: f,
+          cardBlob,
           img: null,
           fullImg: null,
-          thumbImg: null,
+          thumbImg,
           thumbUrl: thumb,
           label: f.name,
           _decodingCard: null,
@@ -4778,11 +4838,16 @@
       statusMsg.textContent = "제목 위치와 크기를 기본값으로 맞췄어요.";
     };
 
-    playBtn.onclick = () => {
+    playBtn.onclick = async () => {
+      if (state.isPlaying || state.isExporting || isLoadingPhotos || state.slides.length < 2) return;
       if ((state.mode === "flipbook" && state.flipSfx !== "off") || (state.mode === "infinite-zoom" && state.zoomSfx !== "off")) {
         initWebAudio();
         keepPlaybackAudioAlive(15000);
       }
+      playBtn.disabled = true;
+      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
+      await preloadSlideWindow(state.slides, 0, Math.min(10, state.slides.length), preloadKind);
+      playBtn.disabled = false;
       playSequence();
     };
     stopBtn.onclick = () => stopPlayback();
@@ -5259,8 +5324,12 @@
     applyOutputSettings(false);
 
     // Video export via MediaRecorder
-    exportBtn.onclick = () => {
-      if (state.isExporting || state.isPlaying) return;
+    exportBtn.onclick = async () => {
+      if (state.isExporting || state.isPlaying || isLoadingPhotos) return;
+      if (state.slides.length < 2) {
+        statusMsg.textContent = "사진이 최소 2장은 있어야 영상을 저장할 수 있어요.";
+        return;
+      }
       if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
         statusMsg.textContent = "이 기기의 브라우저에서는 직접 영상 녹화가 지원되지 않아요. 화면 녹화를 이용하시거나 PC 브라우저에서 열어 주세요!";
         return;
@@ -5282,6 +5351,7 @@
 
       const candidates = hasAudio
         ? [
+            "video/mp4;codecs=avc1.640028,mp4a.40.2",
             "video/mp4;codecs=avc1,mp4a.40.2",
             "video/mp4",
             "video/webm;codecs=vp9,opus",
@@ -5289,6 +5359,7 @@
             "video/webm"
           ]
         : [
+            "video/mp4;codecs=avc1.640028",
             "video/mp4;codecs=avc1",
             "video/mp4",
             "video/webm;codecs=vp9",
@@ -5304,17 +5375,28 @@
       if (exportNotice) {
         exportNotice.textContent = `🎬 ${canvas.width}×${canvas.height} · ${state.fps}fps 영상을 한 번 재생하며 화면을 녹화한 뒤, 인코딩·저장에 잠시 시간이 걸려요. 완료될 때까지 창을 닫지 말아 주세요.`;
       }
-      setExportProgressUI(0, "1/2 단계 · 화면 녹화 시작 중...", false);
+      setExportProgressUI(0, "1/2 단계 · 첫 장면 고화질 준비 중...", false);
       statusMsg.textContent = "영상을 한 번 재생하며 화면을 녹화하고 있어요. 녹화 후 인코딩·저장에 잠시 시간이 걸립니다.";
 
+      const preloadKind = state.mode === "infinite-zoom" ? "full" : "card";
+      await preloadSlideWindow(state.slides, 0, Math.min(12, state.slides.length), preloadKind);
+
       const pixelRatio = (canvas.width * canvas.height) / (1080 * 1920);
-      const fpsFactor = Math.max(0.65, Math.min(1.45, Math.pow(state.fps / 30, 0.55)));
-      const bps = Math.round(Math.max(2200000, Math.min(36000000, 8000000 * pixelRatio * fpsFactor)));
+      const fpsFactor = Math.max(0.7, Math.min(1.5, Math.pow(state.fps / 30, 0.55)));
+      // High bitrate (18 Mbps base at 1080x1920) so rapid scene changes stay sharp
+      const bps = Math.round(Math.max(5000000, Math.min(48000000, 18000000 * pixelRatio * fpsFactor)));
+      const recOpts = mimeType
+        ? { mimeType, videoBitsPerSecond: bps, audioBitsPerSecond: 192000 }
+        : { videoBitsPerSecond: bps, audioBitsPerSecond: 192000 };
       let recorder;
       try {
-        recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(stream);
+        recorder = new MediaRecorder(stream, recOpts);
       } catch (e) {
-        recorder = mimeType ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(canvasStream);
+        try {
+          recorder = mimeType ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(stream);
+        } catch (e2) {
+          recorder = mimeType ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: bps }) : new MediaRecorder(canvasStream);
+        }
       }
       activeRecorder = recorder;
       const chunks = [];
